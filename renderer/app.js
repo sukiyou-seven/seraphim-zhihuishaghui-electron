@@ -36,7 +36,7 @@
   const BASE_KEY = `qtb_base_url_${APP_ENV}`;
   const LEGACY_BASE_KEY = 'qtb_base_url';
   const DEFAULT_BASE = IS_DEV ? 'http://127.0.0.1:32500' : 'https://qserver.deepbit001.com';
-  const APP_VERSION = '1.0.10028';
+  const APP_VERSION = '1.0.10029';
 
   function initialBaseUrl() {
     const saved = localStorage.getItem(BASE_KEY);
@@ -1719,6 +1719,42 @@
       </div>`;
   }
 
+  // 行业目录由服务端聚合生成并在 Redis 缓存 24 小时，客户端再压一层内存缓存，翻页不重复请求。
+  async function loadIndustryCatalog() {
+    const cached = state.data.industryCatalog;
+    if (cached && Date.now() - cached.fetchedAt < 10 * 60 * 1000) return cached.data;
+    try {
+      const data = await api('/api/org/enterprises/industries');
+      state.data.industryCatalog = { data, fetchedAt: Date.now() };
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  function industrySelectHTML(catalog, current) {
+    const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
+    const options = ['<option value="">全部行业</option>'];
+    let matched = !current;
+
+    for (const group of groups) {
+      const items = (group.items || []).map(item => {
+        const selected = item.query === current;
+        if (selected) matched = true;
+        return `<option value="${esc(item.query)}"${selected ? ' selected' : ''}>${esc(item.label)}（${item.count}）</option>`;
+      }).join('');
+      if (items) {
+        options.push(`<optgroup label="${esc(group.name)}（${group.count}）">${items}</optgroup>`);
+      }
+    }
+    // 数据更新后旧筛选值可能已不在目录里，仍然回填，避免表单显示与实际条件不一致。
+    if (!matched && current) {
+      options.push(`<option value="${esc(current)}" selected>${esc(current)}</option>`);
+    }
+
+    return `<select name="industry" class="f-industry" title="按行业筛选"${groups.length ? '' : ' disabled'}>${options.join('')}</select>`;
+  }
+
   async function loadEnterprises(main) {
     const p = state.data.enterprisePage || 1;
     const filters = state.data.enterpriseFilters || {};
@@ -1729,7 +1765,10 @@
       if (key === 'city' && /^(市辖区|省直辖县级行政区划|自治区直辖县级行政区划)$/.test(value)) continue;
       params.set(key, value);
     }
-    const result = await api(`/api/org/enterprises?${params}`);
+    const [result, industryCatalog] = await Promise.all([
+      api(`/api/org/enterprises?${params}`),
+      loadIndustryCatalog()
+    ]);
     state.data.enterpriseResult = result;
 
     const province = filters.province || '';
@@ -1748,12 +1787,15 @@
         <form data-form="search-enterprises" class="ent-filter">
           <input class="f-keyword" name="keyword" placeholder="企业名称 / 关键词" value="${esc(filters.keyword || '')}">
           <input class="f-code" name="creditCode" placeholder="统一社会信用代码" value="${esc(filters.creditCode || '')}">
+          ${industrySelectHTML(industryCatalog, filters.industry || '')}
           ${regionSelect('province', '全部省份', regionProvinces(), province)}
           ${regionSelect('city', '全部城市', province ? regionChildren(province) : [], city)}
           ${regionSelect('district', '全部区县', province && city ? regionChildren(province, city) : [], district)}
           ${regionSelect('town', '全部镇街', province && city && district ? regionChildren(province, city, district) : [], filters.town || '')}
-          <button class="primary" type="submit">查询</button>
-          <button type="button" data-action="reset-enterprise-filter">重置</button>
+          <div class="ent-filter-actions">
+            <button class="primary" type="submit">查询</button>
+            <button type="button" data-action="reset-enterprise-filter">重置</button>
+          </div>
         </form>
       </div>
       <div class="card">
@@ -3500,7 +3542,8 @@
         province: (data.province || '').trim(),
         city: (data.city || '').trim(),
         district: (data.district || '').trim(),
-        town: (data.town || '').trim()
+        town: (data.town || '').trim(),
+        industry: (data.industry || '').trim()
       };
       state.data.enterprisePage = 1;
       loadView();

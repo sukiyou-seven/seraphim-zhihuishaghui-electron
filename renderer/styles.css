@@ -520,20 +520,24 @@ pre.block {
 [data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, .14); background-clip: padding-box; }
 [data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, .24); background-clip: padding-box; }
 
-/* 企业信息查询：关键词 + 省/市/区县/镇街四级下拉，按窗口宽度分档折行。 */
+/* 企业信息查询：关键词 + 行业 + 省/市/区县/镇街，12 列栅格分两行，按钮与镇街同排。 */
 .ent-filter {
   display: grid; gap: 8px; align-items: center;
-  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1.3fr) repeat(4, minmax(0, 1fr)) auto auto;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
 }
 .ent-filter input, .ent-filter select { min-width: 0; width: 100%; }
-.ent-filter button { white-space: nowrap; }
-@media (max-width: 1040px) {
-  .ent-filter { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .ent-filter .f-keyword, .ent-filter .f-code { grid-column: span 3; }
-}
+.ent-filter .f-keyword { grid-column: span 5; }
+.ent-filter .f-code { grid-column: span 4; }
+.ent-filter .f-industry { grid-column: span 3; }
+.ent-filter select[name="province"],
+.ent-filter select[name="city"],
+.ent-filter select[name="district"],
+.ent-filter select[name="town"] { grid-column: span 2; }
+.ent-filter-actions { grid-column: span 4; display: flex; gap: 8px; justify-content: flex-end; }
+.ent-filter-actions button { white-space: nowrap; }
 @media (max-width: 780px) {
   .ent-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ent-filter .f-keyword, .ent-filter .f-code { grid-column: span 2; }
+  .ent-filter > * { grid-column: span 2; }
 }
 
 #view.help-view { padding: 0; max-width: none; display: flex; }
