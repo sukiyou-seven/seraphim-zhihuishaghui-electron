@@ -520,6 +520,22 @@ pre.block {
 [data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, .14); background-clip: padding-box; }
 [data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, .24); background-clip: padding-box; }
 
+/* 企业信息查询：关键词 + 省/市/区县/镇街四级下拉，按窗口宽度分档折行。 */
+.ent-filter {
+  display: grid; gap: 8px; align-items: center;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1.3fr) repeat(4, minmax(0, 1fr)) auto auto;
+}
+.ent-filter input, .ent-filter select { min-width: 0; width: 100%; }
+.ent-filter button { white-space: nowrap; }
+@media (max-width: 1040px) {
+  .ent-filter { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .ent-filter .f-keyword, .ent-filter .f-code { grid-column: span 3; }
+}
+@media (max-width: 780px) {
+  .ent-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ent-filter .f-keyword, .ent-filter .f-code { grid-column: span 2; }
+}
+
 #view.help-view { padding: 0; max-width: none; display: flex; }
 #view.help-view .help-frame {
   flex: 1;

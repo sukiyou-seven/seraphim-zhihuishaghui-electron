@@ -605,16 +605,19 @@
     return (window.SHANGHUI_REGIONS || []).map(item => item.name);
   }
 
-  function regionChildren(province, city) {
+  function regionChildren(province, city, district) {
     const provinceItem = (window.SHANGHUI_REGIONS || []).find(item => item.name === province);
     if (!provinceItem) return [];
     if (city === undefined) return provinceItem.children.map(item => item.name);
     const cityItem = provinceItem.children.find(item => item.name === city);
-    return cityItem ? cityItem.children.map(item => item.name) : [];
+    if (!cityItem) return [];
+    if (district === undefined) return cityItem.children.map(item => item.name);
+    const districtItem = cityItem.children.find(item => item.name === district);
+    return districtItem ? districtItem.children.map(item => item.name) : [];
   }
 
-  function regionOptions(values, current) {
-    const list = [['', '请选择']].concat(values.map(value => [value, value]));
+  function regionOptions(values, current, placeholder = '请选择') {
+    const list = [['', placeholder]].concat(values.map(value => [value, value]));
     if (current && !values.includes(current)) list.push([current, current]);
     return list;
   }
@@ -622,7 +625,8 @@
   function fillRegionSelect(form, name, values, current) {
     const select = form.querySelector(`select[name="${name}"]`);
     if (!select) return;
-    select.innerHTML = regionOptions(values, current)
+    const placeholder = select.dataset.placeholder || '请选择';
+    select.innerHTML = regionOptions(values, current, placeholder)
       .map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`)
       .join('');
     select.value = current || '';
@@ -1720,23 +1724,40 @@
     const filters = state.data.enterpriseFilters || {};
     const params = new URLSearchParams({ page: String(p), pageSize: '20' });
     for (const [key, value] of Object.entries(filters)) {
-      if (value) params.set(key, value);
+      if (!value) continue;
+      // 直辖市的市级节点在区划数据里叫「市辖区」，企业库的 City 存的是市名，带上反而筛空。
+      if (key === 'city' && /^(市辖区|省直辖县级行政区划|自治区直辖县级行政区划)$/.test(value)) continue;
+      params.set(key, value);
     }
     const result = await api(`/api/org/enterprises?${params}`);
     state.data.enterpriseResult = result;
+
+    const province = filters.province || '';
+    const city = filters.city || '';
+    const district = filters.district || '';
+    const regionSelect = (name, placeholder, values, current) => `
+      <select name="${name}" data-region="${name}" data-placeholder="${placeholder}">
+        ${regionOptions(values, current, placeholder)
+          .map(([value, text]) => `<option value="${esc(value)}"${value === (current || '') ? ' selected' : ''}>${esc(text)}</option>`)
+          .join('')}
+      </select>`;
+
     main.innerHTML = `
       <div class="card">
         <h3>企业信息</h3>
-        <form data-form="search-enterprises" class="row">
-          <input name="keyword" placeholder="企业名称/关键词" style="flex:1">
-          <input name="creditCode" placeholder="信用代码" style="flex:1">
-          <input name="province" placeholder="省" style="width:100px">
-          <input name="city" placeholder="市" style="width:100px">
-          <input name="district" placeholder="区/县" style="width:100px">
+        <form data-form="search-enterprises" class="ent-filter">
+          <input class="f-keyword" name="keyword" placeholder="企业名称 / 关键词" value="${esc(filters.keyword || '')}">
+          <input class="f-code" name="creditCode" placeholder="统一社会信用代码" value="${esc(filters.creditCode || '')}">
+          ${regionSelect('province', '全部省份', regionProvinces(), province)}
+          ${regionSelect('city', '全部城市', province ? regionChildren(province) : [], city)}
+          ${regionSelect('district', '全部区县', province && city ? regionChildren(province, city) : [], district)}
+          ${regionSelect('town', '全部镇街', province && city && district ? regionChildren(province, city, district) : [], filters.town || '')}
           <button class="primary" type="submit">查询</button>
+          <button type="button" data-action="reset-enterprise-filter">重置</button>
         </form>
       </div>
       <div class="card">
+        <h3>查询结果<span class="small muted"> · 共 ${result.total} 家</span></h3>
         <table>
           <tr><th>企业</th><th>信用代码</th><th>法定代表人</th><th>注册资本</th><th>所在地</th><th>操作</th></tr>
           ${result.items.map(x => `
@@ -3478,8 +3499,14 @@
         creditCode: (data.creditCode || '').trim(),
         province: (data.province || '').trim(),
         city: (data.city || '').trim(),
-        district: (data.district || '').trim()
+        district: (data.district || '').trim(),
+        town: (data.town || '').trim()
       };
+      state.data.enterprisePage = 1;
+      loadView();
+    },
+    'reset-enterprise-filter': () => {
+      state.data.enterpriseFilters = {};
       state.data.enterprisePage = 1;
       loadView();
     },
@@ -3561,11 +3588,16 @@
     if (!form) return;
     const province = form.querySelector('select[name="province"]')?.value || '';
     const city = form.querySelector('select[name="city"]')?.value || '';
+    const district = form.querySelector('select[name="district"]')?.value || '';
     if (select.dataset.region === 'province') {
       fillRegionSelect(form, 'city', regionChildren(province), '');
       fillRegionSelect(form, 'district', [], '');
+      fillRegionSelect(form, 'town', [], '');
     } else if (select.dataset.region === 'city') {
       fillRegionSelect(form, 'district', regionChildren(province, city), '');
+      fillRegionSelect(form, 'town', [], '');
+    } else if (select.dataset.region === 'district') {
+      fillRegionSelect(form, 'town', regionChildren(province, city, district), '');
     }
   });
 
