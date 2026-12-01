@@ -36,7 +36,7 @@
   const BASE_KEY = `qtb_base_url_${APP_ENV}`;
   const LEGACY_BASE_KEY = 'qtb_base_url';
   const DEFAULT_BASE = IS_DEV ? 'http://127.0.0.1:32500' : 'https://qserver.deepbit001.com';
-  const APP_VERSION = '1.0.10030';
+  const APP_VERSION = '1.0.10031';
 
   function initialBaseUrl() {
     const saved = localStorage.getItem(BASE_KEY);
@@ -1702,21 +1702,182 @@
 
   async function loadPreferred(main) {
     const items = await api('/api/org/preferred-items');
+    state.data.preferredItems = items;
+    const gilded = items.filter((x) => x.isGilded).length;
+
     main.innerHTML = `
       <div class="card">
-        <h3>温商优选</h3>
-        <div class="card-sub">由管理端精选的优选内容</div>
-        <table>
-          <tr><th>标题</th><th>关联组织</th><th>评分</th><th>摘要</th></tr>
-          ${items.map(x => `
-            <tr>
-              <td>${esc(x.title)}</td>
-              <td>${esc(x.organizationName || '-')}</td>
-              <td>${x.starRating}/10</td>
-              <td>${esc(x.summary)}</td>
-            </tr>`).join('') || '<tr><td colspan="4" class="empty">还没有温商优选内容</td></tr>'}
-        </table>
+        <div class="row pref-head-row">
+          <div class="spacer">
+            <h3>温商优选</h3>
+            <div class="card-sub">由管理端精选的优选内容，鎏金条目自动置顶；点击卡片查看完整详情</div>
+          </div>
+          <span class="pill info">共 ${items.length} 条</span>
+          ${gilded ? `<span class="pill warn">鎏金 ${gilded} 条</span>` : ''}
+          <button class="btn-sm" data-action="refresh">刷新</button>
+        </div>
+        ${items.length
+          ? `<div class="pref-grid">${items.map(preferredCardHTML).join('')}</div>`
+          : '<div class="pref-empty">还没有温商优选内容，管理端添加并设为显示后会出现在这里</div>'}
       </div>`;
+  }
+
+  function preferredCardHTML(x) {
+    const tags = [
+      x.isGilded ? '<span class="pill warn">鎏金</span>' : '',
+      x.isFeatured ? '<span class="pill gold">精选</span>' : '',
+      x.enterpriseName ? '<span class="pill info">企业库</span>' : ''
+    ].join('');
+    const meta = x.enterpriseName
+      ? `<span class="pref-meta-item is-accent" title="${esc(x.enterpriseName)}">${esc(x.enterpriseName)}</span>`
+      : (x.organizationName
+        ? `<span class="pref-meta-item" title="${esc(x.organizationName)}">${esc(x.organizationName)}</span>`
+        : '<span class="pref-meta-item">未关联组织</span>');
+
+    return `
+      <article class="pref-card ${x.isGilded ? 'is-gilded' : ''}" data-action="open-preferred" data-id="${x.id}" tabindex="0">
+        <div class="pref-cover">
+          <span class="pref-cover-mark">✦</span>
+          ${x.coverUrl ? `<img src="${esc(apiUrl(x.coverUrl))}" alt="" loading="lazy" onerror="this.remove()">` : ''}
+        </div>
+        <div class="pref-main">
+          <div class="pref-head">
+            <strong class="pref-title">${esc(x.title)}</strong>
+            <span class="pref-star">★ ${Number(x.starRating) || 0}/10</span>
+          </div>
+          ${tags ? `<div class="pref-tags">${tags}</div>` : ''}
+          <p class="pref-summary">${esc(x.summary || '暂无简介')}</p>
+          <div class="pref-meta">
+            ${meta}
+            <span class="pref-more">查看详情 ›</span>
+          </div>
+        </div>
+      </article>`;
+  }
+
+  function renderPreferredDetail(x) {
+    const tags = [
+      x.isGilded ? '<span class="pill warn">鎏金</span>' : '',
+      x.isFeatured ? '<span class="pill gold">精选</span>' : '',
+      x.enterpriseName ? '<span class="pill info">企业库</span>' : ''
+    ].join('');
+
+    const updated = x.updatedAt ? new Date(x.updatedAt) : null;
+    const stamp = updated && !Number.isNaN(updated.getTime())
+      ? updated.toLocaleDateString('zh-CN')
+      : '';
+
+    const initial = (x.title || '优').trim().charAt(0) || '优';
+    const hero = `
+      <div class="pref-hero ${x.coverUrl ? 'has-cover' : 'is-fallback'}">
+        <span class="pref-hero-mark">${esc(initial)}</span>
+        ${x.coverUrl ? `<img class="pref-hero-img" src="${esc(apiUrl(x.coverUrl))}" alt="" onerror="this.remove()">` : ''}
+        <em>温商优选</em>
+        <button class="ent-close" data-action="close-modal" aria-label="关闭">✕</button>
+      </div>`;
+
+    const source = x.enterpriseName ? `
+      <div class="pref-source">
+        <div class="pref-source-icon">▤</div>
+        <div class="pref-source-main">
+          <div class="pref-label">来源企业</div>
+          <div class="pref-source-name">${esc(x.enterpriseName)}</div>
+          ${x.enterpriseCreditCode
+            ? `<button class="ent-code" data-action="copy-credit" data-text="${esc(x.enterpriseCreditCode)}" title="点击复制统一社会信用代码">${esc(x.enterpriseCreditCode)}</button>`
+            : ''}
+        </div>
+      </div>` : '';
+
+    const org = (x.organizationName || x.organizationContactPhone) ? `
+      <div class="pref-org">
+        <div class="pref-label">关联组织</div>
+        ${x.organizationName ? `<div class="pref-org-row">🏢 ${esc(x.organizationName)}</div>` : ''}
+        ${x.organizationContactPhone ? `<div class="pref-org-row">☎ ${esc(x.organizationContactPhone)}</div>` : ''}
+      </div>` : '';
+
+    return `${hero}
+      <div class="ent-body pref-body">
+        <h2 class="pref-title-lg">${esc(x.title)}</h2>
+        ${tags ? `<div class="pref-tags">${tags}<span class="pref-star">★ ${Number(x.starRating) || 0}/10</span></div>` : `<div class="pref-tags"><span class="pref-star">★ ${Number(x.starRating) || 0}/10</span></div>`}
+        ${x.summary ? `<p class="pref-lead">${esc(x.summary)}</p>` : ''}
+        <div class="pref-rich">${preferredContentHTML(x.content)}</div>
+        ${source}
+        ${org}
+      </div>
+      <div class="ent-foot">
+        <span>温商优选</span>
+        ${stamp ? `<span class="ent-foot-sep">·</span><span>更新于 ${esc(stamp)}</span>` : ''}
+        <span class="spacer"></span>
+        <button class="btn-sm" data-action="close-modal">关闭</button>
+      </div>`;
+  }
+
+  // 管理端写的是多行纯文本：把 【标签】值 / 编号 / 项目符号 / 短标题拆成结构化块，避免糊成一大段。
+  function preferredContentHTML(text) {
+    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let para = [];
+    const flush = () => {
+      if (!para.length) return;
+      out.push(`<p class="pref-p">${preferredInline(para.join('\n'))}</p>`);
+      para = [];
+    };
+
+    const numbered = /^(\d{1,2}[.、)）]|[一二三四五六七八九十]{1,2}、|（[一二三四五六七八九十]{1,2}）)\s*/;
+
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) { flush(); continue; }
+
+      if (/^[-—_=]{3,}$/.test(line)) { flush(); out.push('<div class="pref-hr"></div>'); continue; }
+
+      if (line.startsWith('#')) {
+        const title = line.replace(/^#+\s*/, '').trim();
+        if (title) { flush(); out.push(`<h4 class="pref-h">${preferredInline(title)}</h4>`); continue; }
+      }
+
+      if (line.startsWith('【') && line.includes('】')) {
+        const end = line.indexOf('】');
+        const label = line.slice(1, end).trim();
+        const value = line.slice(end + 1).trim();
+        if (label && label.length <= 14) {
+          flush();
+          out.push(`<div class="pref-field"><span>${esc(label)}</span><b>${preferredInline(value || '—')}</b></div>`);
+          continue;
+        }
+      }
+
+      const bullet = ['- ', '• ', '· ', '* ', '◦ '].find((p) => line.startsWith(p));
+      if (bullet) {
+        flush();
+        out.push(`<div class="pref-li"><i></i><span>${preferredInline(line.slice(bullet.length).trim())}</span></div>`);
+        continue;
+      }
+
+      const matched = line.match(numbered);
+      if (matched && line.slice(matched[0].length).trim()) {
+        flush();
+        out.push(`<div class="pref-li pref-li-num"><em>${esc(matched[1])}</em><span>${preferredInline(line.slice(matched[0].length).trim())}</span></div>`);
+        continue;
+      }
+
+      if (line.length <= 16 && /[：:]$/.test(line)) {
+        flush();
+        out.push(`<h4 class="pref-h">${preferredInline(line.replace(/[：:]$/, ''))}</h4>`);
+        continue;
+      }
+
+      para.push(line);
+    }
+
+    flush();
+    return out.join('') || '<p class="pref-p">暂无详细介绍</p>';
+  }
+
+  function preferredInline(text) {
+    return esc(text)
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
   }
 
   // 行业目录由服务端聚合生成并在 Redis 缓存 24 小时，客户端再压一层内存缓存，翻页不重复请求。
@@ -2954,6 +3115,11 @@
       }
     },
     'copy-credit': (el) => copyText(el.dataset.text),
+    'open-preferred': (el) => {
+      const item = (state.data.preferredItems || []).find((x) => String(x.id) === String(el.dataset.id));
+      if (!item) return;
+      showModal('温商优选', renderPreferredDetail(item), { className: 'ent-sheet pref-sheet', header: false });
+    },
     'new-ai': async () => {
       try {
         const conversation = await api('/api/org/ai/conversations', { method: 'POST' });
