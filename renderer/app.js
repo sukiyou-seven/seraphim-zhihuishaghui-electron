@@ -36,7 +36,7 @@
   const BASE_KEY = `qtb_base_url_${APP_ENV}`;
   const LEGACY_BASE_KEY = 'qtb_base_url';
   const DEFAULT_BASE = IS_DEV ? 'http://127.0.0.1:32500' : 'https://qserver.deepbit001.com';
-  const APP_VERSION = '1.0.10026';
+  const APP_VERSION = '1.0.10027';
 
   function initialBaseUrl() {
     const saved = localStorage.getItem(BASE_KEY);
@@ -116,12 +116,121 @@
 
   function showModal(title, html, options = {}) {
     const dismissible = options.dismissible !== false;
+    const modalClass = options.className ? ` ${options.className}` : '';
+    const header = options.header === false ? '' : `
+          <div class="row modal-head"><h3 class="spacer">${esc(title)}</h3><button class="btn-sm" data-action="close-modal">关闭</button></div>`;
     $('#modal-root').innerHTML = `
       <div class="modal-backdrop" data-modal-backdrop ${dismissible ? '' : 'data-modal-locked'}>
-        <div class="modal" role="dialog" aria-modal="true">
-          <div class="row"><h3 class="spacer">${esc(title)}</h3><button class="btn-sm" data-action="close-modal">关闭</button></div>
-          <div>${html}</div>
+        <div class="modal${modalClass}" role="dialog" aria-modal="true" aria-label="${esc(title)}">${header}
+          <div class="modal-body">${html}</div>
         </div>
+      </div>`;
+  }
+
+  async function copyText(text) {
+    const value = String(text ?? '').trim();
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = value;
+      area.style.position = 'fixed';
+      area.style.top = '-9999px';
+      document.body.appendChild(area);
+      area.select();
+      try { document.execCommand('copy'); } catch { /* 剪贴板不可用时静默失败 */ }
+      area.remove();
+    }
+    toast('已复制到剪贴板');
+  }
+
+  // 企业状态用颜色区分经营是否正常，便于一眼扫出风险企业。
+  function statusTone(status) {
+    const value = String(status || '').trim();
+    if (!value) return '';
+    if (/(存续|在业|开业|正常经营|在营)/.test(value)) return 'ok';
+    if (/(吊销|注销|清算|撤销|停业|歇业|责令关闭)/.test(value)) return 'bad';
+    if (/(迁出|经营异常|异常|未知)/.test(value)) return 'warn';
+    return 'info';
+  }
+
+  // 企业名的首字多落在「温州/浙江」上，先剥掉行政区前缀再取首字，图标才有辨识度。
+  function enterpriseInitial(name) {
+    const raw = String(name || '').trim();
+    const stripped = raw.replace(/^(?:浙江省?|温州市?|中国)+/, '').trim() || raw;
+    return stripped.slice(0, 1) || '企';
+  }
+
+  function renderEnterpriseDetail(x) {
+    const region = [x.province, x.city, x.district].filter(Boolean).join(' · ');
+    const sourceLabel = x.source === 'qichacha' ? '企查查' : (x.source === 'demo' ? '演示数据' : (x.source || '未知'));
+    const updated = x.updatedAt ? fmtDate(x.updatedAt) : '';
+    const website = String(x.website || '').trim();
+    const websiteHtml = /^https?:\/\//i.test(website)
+      ? `<a href="${esc(website)}" target="_blank" rel="noreferrer noopener">${esc(website)}</a>`
+      : '';
+    const hasContact = [x.phone, x.email, website].some(value => String(value || '').trim());
+    const hue = [...String(x.name || '')].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 26;
+
+    const stat = (label, value) => {
+      const text = String(value ?? '').trim();
+      return `<div class="ent-stat"><span>${esc(label)}</span><strong${text ? '' : ' class="is-empty"'}>${text ? esc(text) : '—'}</strong></div>`;
+    };
+    const field = (label, value, options = {}) => {
+      const text = String(value ?? '').trim();
+      const valueClass = `ent-field-value${options.className ? ` ${options.className}` : ''}`;
+      return `<div class="ent-field${text ? '' : ' is-empty'}">
+          <span class="ent-field-label">${esc(label)}</span>
+          <div class="${valueClass}">${text ? (options.html || esc(text)) : '—'}</div>
+        </div>`;
+    };
+
+    return `
+      <div class="ent-hero">
+        <div class="ent-logo" style="background:linear-gradient(135deg,hsl(14 92% 61%),hsl(${38 + hue} 90% 69%))">${esc(enterpriseInitial(x.name))}</div>
+        <div class="ent-hero-copy">
+          <div class="ent-eyebrow">企业档案</div>
+          <h3 class="ent-name">${esc(x.name)}</h3>
+          <div class="ent-tags">
+            <button class="ent-code" data-action="copy-credit" data-text="${esc(x.creditCode)}" title="点击复制统一社会信用代码">${esc(x.creditCode)}</button>
+            ${region ? pill(region) : ''}
+            ${x.status ? pill(x.status, statusTone(x.status)) : ''}
+            ${x.isPinned ? pill('置顶', 'info') : ''}
+            ${x.isGilded ? pill('鎏金', 'warn') : ''}
+          </div>
+        </div>
+        <button class="ent-close" data-action="close-modal" aria-label="关闭">✕</button>
+      </div>
+      <div class="ent-stats">
+        ${stat('法定代表人', x.legalPerson)}
+        ${stat('注册资本', x.registeredCapital)}
+        ${stat('成立日期', x.establishedAt ? fmtDateOnly(x.establishedAt) : '')}
+        ${stat('企业类型', x.enterpriseType)}
+      </div>
+      <div class="ent-body">
+        <section class="ent-section">
+          <h4>工商登记</h4>
+          <div class="ent-fields">
+            ${field('所属行业', x.industry)}
+            ${field('注册地址', x.address)}
+            ${field('经营范围', x.businessScope, { className: 'ent-scope' })}
+          </div>
+        </section>
+        <section class="ent-section">
+          <h4>联系方式</h4>
+          <div class="ent-fields">
+            ${hasContact
+              ? `${field('联系电话', x.phone)}${field('电子邮箱', x.email)}${field('企业网址', website, { html: websiteHtml })}`
+              : '<div class="ent-empty-line">该企业暂未登记公开的联系方式</div>'}
+          </div>
+        </section>
+      </div>
+      <div class="ent-foot">
+        <span>数据来源 · ${esc(sourceLabel)}</span>
+        ${updated ? `<span class="ent-foot-sep">·</span><span>更新于 ${esc(updated)}</span>` : ''}
+        <span class="spacer"></span>
+        <button class="btn-sm" data-action="close-modal">关闭</button>
       </div>`;
   }
 
@@ -1629,14 +1738,16 @@
       </div>
       <div class="card">
         <table>
-          <tr><th>企业</th><th>信用代码</th><th>成员数</th><th>操作</th></tr>
+          <tr><th>企业</th><th>信用代码</th><th>法定代表人</th><th>注册资本</th><th>所在地</th><th>操作</th></tr>
           ${result.items.map(x => `
             <tr>
-              <td>${esc(x.name)}<div class="small muted">${esc(x.introduction || '')}</div></td>
+              <td>${esc(x.name)}<div class="small muted">${esc(x.industry || '')}</div></td>
               <td class="mono">${esc(x.creditCode)}</td>
-              <td>${x.memberCount}</td>
+              <td>${esc(x.legalPerson || '-')}</td>
+              <td>${esc(x.registeredCapital || '-')}</td>
+              <td>${esc([x.province, x.city, x.district].filter(Boolean).join(' ') || '-')}</td>
               <td><button class="btn-sm" data-action="view-enterprise" data-id="${x.id}">查看详情</button></td>
-            </tr>`).join('') || '<tr><td colspan="4" class="empty">没有找到匹配的企业</td></tr>'}
+            </tr>`).join('') || '<tr><td colspan="6" class="empty">没有找到匹配的企业</td></tr>'}
         </table>
         <div class="row row-end" style="margin-top:10px">
           <button class="btn-sm" data-action="enterprise-page" data-page="${Math.max(1, result.page - 1)}" ${result.page <= 1 ? 'disabled' : ''}>上一页</button>
@@ -2769,15 +2880,17 @@
       } catch (error) { toast(error.message, true); }
     },
     'view-enterprise': async (el) => {
+      showModal('企业详情', '<div class="empty">正在加载企业档案…</div>', { className: 'ent-sheet', header: false });
       try {
-        const org = await api(`/api/public/organizations/${el.dataset.id}`);
-        showModal(org.name, `
-          <div class="small muted">统一社会信用代码：${esc(org.creditCode)}</div>
-          <p>${esc(org.introduction || '暂无介绍')}</p>
-          <div class="small muted">地址：${esc(org.address || '-')}</div>
-          <div class="small muted">电话：${esc(org.contactPhone || '-')}</div>`);
-      } catch (error) { toast(error.message, true); }
+        // 企业名录和商会组织是两套数据，详情必须走 /api/org/enterprises
+        const x = await api(`/api/org/enterprises/${el.dataset.id}`);
+        showModal(x.name, renderEnterpriseDetail(x), { className: 'ent-sheet', header: false });
+      } catch (error) {
+        closeModal();
+        toast(error.message, true);
+      }
     },
+    'copy-credit': (el) => copyText(el.dataset.text),
     'new-ai': async () => {
       try {
         const conversation = await api('/api/org/ai/conversations', { method: 'POST' });
@@ -3490,6 +3603,14 @@
     if (!input) return;
     clearTimeout(state.data.creditTimer);
     state.data.creditTimer = setTimeout(() => lookupCreditCode(input), 350);
+  });
+
+  // ESC 关闭弹窗；被锁定的弹窗（如支付/发稿流程）不响应，避免误关。
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const backdrop = document.querySelector('.modal-backdrop');
+    if (!backdrop || backdrop.hasAttribute('data-modal-locked')) return;
+    closeModal();
   });
 
   document.addEventListener('click', (event) => {
