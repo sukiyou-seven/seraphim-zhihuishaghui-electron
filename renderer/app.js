@@ -2601,10 +2601,12 @@
     const contact = content.contact || {};
     const stats = Array.isArray(content.stats) ? content.stats.slice(0, 4) : [];
     const themeClass = String(templateId).toLowerCase().includes('aurora') ? 'theme-aurora' : 'theme-default';
-    const cardList = (items, titleKeys, descKeys) => (Array.isArray(items) ? items : []).slice(0, 6).map(item => {
+    const cardList = (items, titleKeys, descKeys, imageKeys = []) => (Array.isArray(items) ? items : []).slice(0, 6).map(item => {
       const title = titleKeys.map(key => item?.[key]).find(Boolean) || '';
       const description = descKeys.map(key => item?.[key]).find(Boolean) || '';
-      return `<article class="card"><h3>${esc(title)}</h3><p>${esc(description)}</p></article>`;
+      const image = imageKeys.map(key => item?.[key]).find(Boolean) || '';
+      const imageHTML = image ? `<img class="card-image" src="${esc(image)}" alt="" loading="lazy">` : '';
+      return `<article class="card">${imageHTML}<h3>${esc(title)}</h3><p>${esc(description)}</p></article>`;
     }).join('');
     return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
       :root{color-scheme:dark;--bg:#0a0710;--line:rgba(255,255,255,.1);--text:#f7f2f4;--muted:#b7adb7;--rose:#eea2a4}
@@ -2615,7 +2617,7 @@
       h1{font-size:clamp(34px,6vw,62px);line-height:1.08;letter-spacing:-.045em;margin:10px 0 18px}h1 span{color:var(--rose)}h2{font-size:22px;margin:0 0 16px}h3{font-size:15px;margin:0 0 6px}.lead{max-width:700px;color:var(--muted);font-size:15px}
       .cta{display:inline-block;margin-top:22px;padding:10px 16px;border-radius:9px;background:var(--rose);color:#1b0c10;font-weight:600;font-size:13px}
       .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:42px 0}.stat{padding:16px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.025)}.stat strong{display:block;font-size:24px;color:var(--rose)}.stat span{font-size:11px;color:var(--muted)}
-      section{margin-top:42px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.card{padding:17px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.025)}.card p{font-size:12px;color:var(--muted);margin:5px 0 0}
+      section{margin-top:42px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.card{padding:17px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.025)}.card p{font-size:12px;color:var(--muted);margin:5px 0 0}.card-image{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:9px;margin-bottom:10px;display:block}
       .contact{display:flex;flex-wrap:wrap;gap:16px;color:var(--muted);font-size:13px}.contact b{color:var(--text);font-weight:500}footer{margin-top:50px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
       body.theme-aurora{background:#f5f8fd;color:#142033}body.theme-aurora .notice{border-color:#dbe6f3;background:#fff;color:#617089}body.theme-aurora header{border-color:#dbe6f3}
       body.theme-aurora .mark{background:linear-gradient(135deg,#2563eb,#0ea5a4);border:0;color:#fff}body.theme-aurora .tagline,body.theme-aurora .lead,body.theme-aurora .stat span,body.theme-aurora .card p,body.theme-aurora .contact,body.theme-aurora footer{color:#617089}
@@ -2627,7 +2629,7 @@
       ${stats.length ? `<div class="stats">${stats.map(s => `<div class="stat"><strong>${esc(s.value || '')}</strong><span>${esc(s.label || '')}</span></div>`).join('')}</div>` : ''}
       ${cardList(content.products, ['name','title'], ['summary','description']) ? `<section><h2>核心产品</h2><div class="grid">${cardList(content.products, ['name','title'], ['summary','description'])}</div></section>` : ''}
       ${cardList(content.solutions, ['title','name'], ['summary','description']) ? `<section><h2>解决方案</h2><div class="grid">${cardList(content.solutions, ['title','name'], ['summary','description'])}</div></section>` : ''}
-      ${cardList(content.cases, ['title','name'], ['summary','description']) ? `<section><h2>客户案例</h2><div class="grid">${cardList(content.cases, ['title','name'], ['summary','description'])}</div></section>` : ''}
+      ${cardList(content.cases, ['title','name'], ['summary','description'], ['image','cover','imageUrl']) ? `<section><h2>客户案例</h2><div class="grid">${cardList(content.cases, ['title','name'], ['summary','description'], ['image','cover','imageUrl'])}</div></section>` : ''}
       ${(contact.phone || contact.email || contact.address) ? `<section><h2>联系我们</h2><div class="contact">${contact.phone ? `<span><b>电话</b> ${esc(contact.phone)}</span>` : ''}${contact.email ? `<span><b>邮箱</b> ${esc(contact.email)}</span>` : ''}${contact.address ? `<span><b>地址</b> ${esc(contact.address)}</span>` : ''}</div></section>` : ''}
       <footer>${esc(brand.description || '')}${content.icp?.number ? `<br>${esc(content.icp.number)}` : ''}</footer></div></body></html>`;
   }
