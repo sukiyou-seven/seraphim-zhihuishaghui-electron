@@ -622,6 +622,65 @@
     return list;
   }
 
+  function parseRegionText(value) {
+    const empty = { province: '', city: '', district: '' };
+    const flat = String(value || '').replace(/[\s,，/]+/g, '');
+    if (!flat) return empty;
+    const regions = window.SHANGHUI_REGIONS || [];
+    const pick = (names) => names.find(name => {
+      const key = String(name || '').replace(/[省市县区]$/u, '');
+      return key.length > 0 && flat.includes(key);
+    }) || '';
+
+    const provinceItem = regions.find(item => item.name === pick(regions.map(item => item.name)));
+    if (!provinceItem) {
+      // 老数据可能只存了「温州」「乐清」这类片段，退一步按城市名反查省份。
+      for (const province of regions) {
+        const matchedCity = pick(province.children.map(item => item.name));
+        if (!matchedCity) continue;
+        const cityItem = province.children.find(item => item.name === matchedCity);
+        return {
+          province: province.name,
+          city: matchedCity,
+          district: pick(cityItem.children.map(item => item.name))
+        };
+      }
+
+      return empty;
+    }
+
+    const cityName = pick(provinceItem.children.map(item => item.name));
+    const cityItem = provinceItem.children.find(item => item.name === cityName);
+    if (cityItem) {
+      const districtName = pick(cityItem.children.map(item => item.name));
+      return { province: provinceItem.name, city: cityItem.name, district: districtName };
+    }
+
+    // 直辖市的「市辖区」不会出现在文本里，直接到区县一级找。
+    for (const child of provinceItem.children) {
+      const found = pick(child.children.map(item => item.name));
+      if (found) return { province: provinceItem.name, city: child.name, district: found };
+    }
+
+    return { province: provinceItem.name, city: '', district: '' };
+  }
+
+  function regionFieldHTML(label, name, value) {
+    const { province, city, district } = parseRegionText(value);
+    const options = (values, current, placeholder) => regionOptions(values, current, placeholder)
+      .map(([optionValue, text]) => `<option value="${esc(optionValue)}"${optionValue === current ? ' selected' : ''}>${esc(text)}</option>`)
+      .join('');
+    const cities = province ? regionChildren(province) : [];
+    const districts = province && city ? regionChildren(province, city) : [];
+    return `<label class="field field-region"><span>${esc(label)}</span>
+      <div class="region-row">
+        <select name="${name}Province" data-region="${name}:province">${options(regionProvinces(), province, '省份')}</select>
+        <select name="${name}City" data-region="${name}:city">${options(cities, city, '城市')}</select>
+        <select name="${name}District" data-region="${name}:district">${options(districts, district, '区县')}</select>
+      </div>
+    </label>`;
+  }
+
   function fillRegionSelect(form, name, values, current) {
     const select = form.querySelector(`select[name="${name}"]`);
     if (!select) return;
@@ -1509,17 +1568,30 @@
     }
   ];
 
+  const ZODIAC_OPTIONS = [['', '未填写'], ['鼠', '鼠'], ['牛', '牛'], ['虎', '虎'], ['兔', '兔'],
+    ['龙', '龙'], ['蛇', '蛇'], ['马', '马'], ['羊', '羊'], ['猴', '猴'], ['鸡', '鸡'], ['狗', '狗'], ['猪', '猪']];
+  const MARITAL_OPTIONS = [['', '未填写'], ['未婚', '未婚'], ['已婚', '已婚'], ['离异', '离异'], ['丧偶', '丧偶']];
+  const GENDER_OPTIONS = [['', '未填写'], ['男', '男'], ['女', '女'], ['其他', '其他']];
+
   const PERSONAL_GROUPS = [
     {
       title: '基本信息',
       fields: [
         ['realName', '姓名'],
-        ['gender', '性别', 'select', [['', '未填写'], ['男', '男'], ['女', '女'], ['其他', '其他']]],
+        ['gender', '性别', 'select', GENDER_OPTIONS],
         ['solarBirthday', '公历生日', 'date'],
         ['lunarBirthday', '农历生日'],
-        ['zodiac', '属相'],
-        ['nativePlace', '籍贯'],
-        ['currentResidence', '现居地']
+        ['zodiac', '属相', 'select', ZODIAC_OPTIONS],
+        ['nativePlace', '籍贯', 'region'],
+        ['currentResidence', '现居地', 'region']
+      ]
+    },
+    {
+      title: '会员信息',
+      fields: [
+        ['joinedAt', '入会时间', 'date'],
+        ['introducer', '入会介绍人'],
+        ['importantDates', '重要纪念日', 'textarea']
       ]
     },
     {
@@ -1534,7 +1606,7 @@
     {
       title: '家庭情况',
       fields: [
-        ['maritalStatus', '婚姻状态'],
+        ['maritalStatus', '婚姻状态', 'select', MARITAL_OPTIONS],
         ['spouseInfo', '配偶信息'],
         ['childrenInfo', '子女情况']
       ]
@@ -1591,6 +1663,9 @@
     if (type === 'textarea') {
       return textareaField(label, name, value, 'rows="3"');
     }
+    if (type === 'region') {
+      return regionFieldHTML(label, name, value);
+    }
     return field(label, name, value, 'text', required);
   }
 
@@ -1605,7 +1680,7 @@
 
     for (const config of fields) {
       const item = courtesyFieldHTML(config, note);
-      if (config[2] === 'textarea') {
+      if (config[2] === 'textarea' || config[2] === 'region') {
         flush();
         html += item;
       } else {
@@ -3564,6 +3639,20 @@
     'save-personal': async (data) => {
       const body = { ...data };
       delete body.phone;
+      for (const prefix of ['nativePlace', 'currentResidence']) {
+        const parts = [data[`${prefix}Province`], data[`${prefix}City`], data[`${prefix}District`]]
+          .map(value => (value || '').trim())
+          .filter(Boolean);
+        body[prefix] = parts.join(' ');
+        delete body[`${prefix}Province`];
+        delete body[`${prefix}City`];
+        delete body[`${prefix}District`];
+      }
+      if (body.joinedAt) {
+        body.joinedAt = new Date(`${body.joinedAt}T00:00:00`).toISOString();
+      } else {
+        delete body.joinedAt;
+      }
       if (body.solarBirthday) {
         body.solarBirthday = new Date(`${body.solarBirthday}T00:00:00`).toISOString();
       } else {
@@ -3795,18 +3884,22 @@
     if (!select) return;
     const form = select.closest('form');
     if (!form) return;
-    const province = form.querySelector('select[name="province"]')?.value || '';
-    const city = form.querySelector('select[name="city"]')?.value || '';
-    const district = form.querySelector('select[name="district"]')?.value || '';
-    if (select.dataset.region === 'province') {
-      fillRegionSelect(form, 'city', regionChildren(province), '');
-      fillRegionSelect(form, 'district', [], '');
-      fillRegionSelect(form, 'town', [], '');
-    } else if (select.dataset.region === 'city') {
-      fillRegionSelect(form, 'district', regionChildren(province, city), '');
-      fillRegionSelect(form, 'town', [], '');
-    } else if (select.dataset.region === 'district') {
-      fillRegionSelect(form, 'town', regionChildren(province, city, district), '');
+    const raw = select.dataset.region || '';
+    const [prefix, level] = raw.includes(':') ? raw.split(':') : ['', raw];
+    const fieldName = (lvl) => (prefix ? prefix + lvl.charAt(0).toUpperCase() + lvl.slice(1) : lvl);
+    const read = (lvl) => form.querySelector(`select[name="${fieldName(lvl)}"]`)?.value || '';
+    const province = read('province');
+    const city = read('city');
+    const district = read('district');
+    if (level === 'province') {
+      fillRegionSelect(form, fieldName('city'), regionChildren(province), '');
+      fillRegionSelect(form, fieldName('district'), [], '');
+      fillRegionSelect(form, fieldName('town'), [], '');
+    } else if (level === 'city') {
+      fillRegionSelect(form, fieldName('district'), regionChildren(province, city), '');
+      fillRegionSelect(form, fieldName('town'), [], '');
+    } else if (level === 'district') {
+      fillRegionSelect(form, fieldName('town'), regionChildren(province, city, district), '');
     }
   });
 

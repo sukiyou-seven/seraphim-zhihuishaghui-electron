@@ -667,3 +667,8 @@ pre.block {
   .pref-cover { width: 104px; height: 88px; }
   .pref-hero { height: 160px; }
 }
+
+/* 个人资料：籍贯 / 现居地 三级联动 */
+.region-row { display: flex; gap: 8px; }
+.region-row select { flex: 1; min-width: 0; }
+@media (max-width: 760px) { .region-row { flex-direction: column; } }
