@@ -681,54 +681,164 @@
     </label>`;
   }
 
+  // 行业：可输入 + 可下拉的组合控件。目录只是建议，用户随时可以写自己的说法。
   function industryFieldHTML(label, name, value) {
     const current = String(value || '');
-    const options = ['<option value="">加载中…</option>'];
-    if (current) options.push(`<option value="${esc(current)}" selected>${esc(current)}</option>`);
-    return `<label class="field"><span>${esc(label)}</span><select name="${name}" data-industry-select data-current="${esc(current)}">${options.join('')}</select></label>`;
+    // 用 div 而不是 label：label 会把面板里的点击转发给 input，选完一项会立刻又弹开
+    return `<div class="field"><span>${esc(label)}</span>
+      <div class="combo" data-industry-combo>
+        <input type="text" name="${name}" value="${esc(current)}" autocomplete="off" spellcheck="false"
+               placeholder="选择或直接输入行业">
+        <button type="button" class="combo-arrow" data-combo-toggle tabindex="-1" aria-label="展开行业选项">▾</button>
+        <div class="combo-panel" data-combo-panel hidden></div>
+      </div>
+    </div>`;
   }
 
-  async function fillIndustrySelects(root) {
-    const selects = Array.from(root.querySelectorAll('select[data-industry-select]'));
-    if (!selects.length) return;
-
-    const fallback = () => {
-      for (const select of selects) {
-        const current = select.dataset.current || '';
-        select.innerHTML = `<option value="">未填写</option>${current
-          ? `<option value="${esc(current)}" selected>${esc(current)}</option>`
-          : ''}`;
-      }
-    };
+  async function enhanceIndustryCombos(root) {
+    const combos = Array.from(root.querySelectorAll('[data-industry-combo]'));
+    if (!combos.length) return;
 
     const catalog = await loadIndustryCatalog();
     const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
-    if (!groups.length) {
-      fallback();
-      return;
+    const items = [];
+    for (const group of groups) {
+      for (const item of group.items || []) {
+        items.push({ label: item.label, count: item.count || 0, group: group.name });
+      }
     }
 
-    for (const select of selects) {
-      const current = select.dataset.current || select.value || '';
-      const options = ['<option value="">未填写</option>'];
-      let matched = !current;
+    for (const combo of combos) bindIndustryCombo(combo, items);
+  }
 
-      for (const group of groups) {
-        const items = (group.items || []).map(item => {
-          const selected = item.label === current || item.query === current;
-          if (selected) matched = true;
-          return `<option value="${esc(item.label)}"${selected ? ' selected' : ''}>${esc(item.label)}</option>`;
-        }).join('');
-        if (items) options.push(`<optgroup label="${esc(group.name)}">${items}</optgroup>`);
+  function bindIndustryCombo(combo, items) {
+    const input = combo.querySelector('input');
+    const panel = combo.querySelector('[data-combo-panel]');
+    const toggle = combo.querySelector('[data-combo-toggle]');
+    if (!input || !panel || !toggle) return;
+
+    let shown = [];
+    let activeIndex = -1;
+    let outsideHandler = null;
+
+    const close = () => {
+      panel.hidden = true;
+      combo.classList.remove('is-open', 'is-up');
+      activeIndex = -1;
+      if (outsideHandler) {
+        document.removeEventListener('mousedown', outsideHandler, true);
+        outsideHandler = null;
+      }
+    };
+
+    const paint = (keyword) => {
+      const key = String(keyword || '').trim().toLowerCase();
+      const matched = key ? items.filter(item => item.label.toLowerCase().includes(key)) : items;
+      shown = matched.slice(0, 80);
+
+      let html = '';
+      let groupName = '';
+      shown.forEach((item, index) => {
+        if (item.group !== groupName) {
+          groupName = item.group;
+          html += `<div class="combo-group">${esc(groupName)}</div>`;
+        }
+        html += `<div class="combo-item" data-combo-index="${index}">
+          <span>${esc(item.label)}</span><em>${item.count}</em></div>`;
+      });
+
+      if (!shown.length) {
+        const typed = String(keyword || '').trim();
+        html = key
+          ? `<div class="combo-empty">目录里没有匹配项${typed.length <= 14 ? `，保存后按「${esc(typed)}」记录` : '，保存后按你输入的内容记录'}</div>`
+          : '<div class="combo-empty">行业目录暂时不可用，直接输入即可</div>';
+      } else if (matched.length > shown.length) {
+        html += `<div class="combo-empty">还有 ${matched.length - shown.length} 项，继续输入可缩小范围</div>`;
       }
 
-      if (!matched && current) {
-        options.push(`<option value="${esc(current)}" selected>${esc(current)}</option>`);
-      }
+      panel.innerHTML = html;
+      activeIndex = -1;
+    };
 
-      select.innerHTML = options.join('');
-      select.value = current;
-    }
+    const open = (keyword) => {
+      paint(keyword === undefined ? input.value : keyword);
+      panel.hidden = false;
+      combo.classList.add('is-open');
+
+      const rect = combo.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom;
+      combo.classList.toggle('is-up', below < 268 && rect.top > below);
+
+      if (!outsideHandler) {
+        outsideHandler = (event) => {
+          if (!combo.contains(event.target)) close();
+        };
+        document.addEventListener('mousedown', outsideHandler, true);
+      }
+    };
+
+    const choose = (index) => {
+      const item = shown[index];
+      if (!item) return;
+      input.value = item.label;
+      close();
+      input.focus();
+    };
+
+    const highlight = (next) => {
+      const nodes = Array.from(panel.querySelectorAll('.combo-item'));
+      if (!nodes.length) return;
+      activeIndex = (next + nodes.length) % nodes.length;
+      nodes.forEach((node, i) => node.classList.toggle('is-active', i === activeIndex));
+      nodes[activeIndex].scrollIntoView({ block: 'nearest' });
+    };
+
+    input.addEventListener('focus', () => open());
+    input.addEventListener('click', () => {
+      if (panel.hidden) open();
+    });
+    input.addEventListener('input', () => open(input.value));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        close();
+        input.blur();
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (panel.hidden) open();
+        else highlight(activeIndex + 1);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (panel.hidden) open();
+        else highlight(activeIndex - 1);
+      } else if (event.key === 'Enter' && !panel.hidden && activeIndex >= 0) {
+        // 只有已经用方向键定位到某一项时才接管回车，否则让表单正常提交
+        event.preventDefault();
+        choose(activeIndex);
+      }
+    });
+
+    toggle.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (panel.hidden) {
+        input.focus();
+        open();
+      } else {
+        close();
+      }
+    });
+
+    // 用 mousedown + preventDefault，避免 input 失焦先触发收起
+    panel.addEventListener('mousedown', (event) => {
+      const node = event.target.closest('.combo-item');
+      if (!node) return;
+      event.preventDefault();
+      choose(Number(node.dataset.comboIndex));
+    });
+    // 兜住冒泡出去的 click，别让外层容器把点击转成「聚焦输入框」
+    panel.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
   }
 
   function fillRegionSelect(form, name, values, current) {
@@ -1188,7 +1298,7 @@
         <button class="tab ${tab === 'password' ? 'active' : ''}" data-action="personal-tab" data-tab="password">改密码</button>
       </div>
       ${tab === 'profile' ? personalProfileHTML(user) : personalPasswordHTML(user)}`;
-    if (tab === 'profile') fillIndustrySelects(main).catch(() => {});
+    if (tab === 'profile') enhanceIndustryCombos(main).catch(() => {});
   }
 
   async function loadHelp(main) {
@@ -1795,7 +1905,7 @@
         <button class="tab ${tab === 'form' ? 'active' : ''}" data-action="courtesy-tab" data-tab="form">${editing ? '编辑' : '新增'}</button>
       </div>
       ${tab === 'list' ? courtesyListHTML(notes) : courtesyFormCardHTML(editing)}`;
-    if (tab !== 'list') fillIndustrySelects(main).catch(() => {});
+    if (tab !== 'list') enhanceIndustryCombos(main).catch(() => {});
   }
 
   function courtesyListHTML(notes) {
