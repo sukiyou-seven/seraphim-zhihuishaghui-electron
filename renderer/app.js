@@ -681,6 +681,56 @@
     </label>`;
   }
 
+  function industryFieldHTML(label, name, value) {
+    const current = String(value || '');
+    const options = ['<option value="">加载中…</option>'];
+    if (current) options.push(`<option value="${esc(current)}" selected>${esc(current)}</option>`);
+    return `<label class="field"><span>${esc(label)}</span><select name="${name}" data-industry-select data-current="${esc(current)}">${options.join('')}</select></label>`;
+  }
+
+  async function fillIndustrySelects(root) {
+    const selects = Array.from(root.querySelectorAll('select[data-industry-select]'));
+    if (!selects.length) return;
+
+    const fallback = () => {
+      for (const select of selects) {
+        const current = select.dataset.current || '';
+        select.innerHTML = `<option value="">未填写</option>${current
+          ? `<option value="${esc(current)}" selected>${esc(current)}</option>`
+          : ''}`;
+      }
+    };
+
+    const catalog = await loadIndustryCatalog();
+    const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
+    if (!groups.length) {
+      fallback();
+      return;
+    }
+
+    for (const select of selects) {
+      const current = select.dataset.current || select.value || '';
+      const options = ['<option value="">未填写</option>'];
+      let matched = !current;
+
+      for (const group of groups) {
+        const items = (group.items || []).map(item => {
+          const selected = item.label === current || item.query === current;
+          if (selected) matched = true;
+          return `<option value="${esc(item.label)}"${selected ? ' selected' : ''}>${esc(item.label)}</option>`;
+        }).join('');
+        if (items) options.push(`<optgroup label="${esc(group.name)}">${items}</optgroup>`);
+      }
+
+      if (!matched && current) {
+        options.push(`<option value="${esc(current)}" selected>${esc(current)}</option>`);
+      }
+
+      select.innerHTML = options.join('');
+      select.value = current;
+    }
+  }
+
   function fillRegionSelect(form, name, values, current) {
     const select = form.querySelector(`select[name="${name}"]`);
     if (!select) return;
@@ -1138,6 +1188,7 @@
         <button class="tab ${tab === 'password' ? 'active' : ''}" data-action="personal-tab" data-tab="password">改密码</button>
       </div>
       ${tab === 'profile' ? personalProfileHTML(user) : personalPasswordHTML(user)}`;
+    if (tab === 'profile') fillIndustrySelects(main).catch(() => {});
   }
 
   async function loadHelp(main) {
@@ -1476,6 +1527,24 @@
       </div>`;
   }
 
+  const GENDER_OPTIONS = [['', '未填写'], ['男', '男'], ['女', '女'], ['其他', '其他']];
+  const ZODIAC_OPTIONS = [['', '未填写'], ['鼠', '鼠'], ['牛', '牛'], ['虎', '虎'], ['兔', '兔'],
+    ['龙', '龙'], ['蛇', '蛇'], ['马', '马'], ['羊', '羊'], ['猴', '猴'], ['鸡', '鸡'], ['狗', '狗'], ['猪', '猪']];
+  const MARITAL_OPTIONS = [['', '未填写'], ['未婚', '未婚'], ['已婚', '已婚'], ['离异', '离异'], ['丧偶', '丧偶']];
+  const RELATION_SOURCE_OPTIONS = [['', '未填写'], ['同乡', '同乡'], ['同学', '同学'], ['战友', '战友'],
+    ['同事', '同事'], ['亲友介绍', '亲友介绍'], ['商会活动', '商会活动'], ['商务往来', '商务往来'],
+    ['网络', '网络'], ['其他', '其他']];
+  const RELATION_LEVEL_OPTIONS = [['', '未填写'], ['核心', '核心'], ['紧密', '紧密'], ['一般', '一般'], ['初识', '初识']];
+  const MEETING_FREQUENCY_OPTIONS = [['', '未填写'], ['每周', '每周'], ['每月', '每月'], ['每季度', '每季度'],
+    ['每半年', '每半年'], ['每年', '每年'], ['很少见面', '很少见面']];
+  const DIET_OPTIONS = [['', '未填写'], ['无特殊', '无特殊'], ['清淡', '清淡'], ['偏辣', '偏辣'],
+    ['重口', '重口'], ['素食', '素食']];
+  const SMOKING_OPTIONS = [['', '未填写'], ['不吸烟不喝酒', '不吸烟不喝酒'], ['吸烟', '吸烟'],
+    ['饮酒', '饮酒'], ['吸烟也饮酒', '吸烟也饮酒']];
+  const POSITION_OPTIONS = [['', '未填写'], ['董事长', '董事长'], ['总经理', '总经理'], ['副总经理', '副总经理'],
+    ['总监', '总监'], ['部门经理', '部门经理'], ['负责人', '负责人'], ['创始人', '创始人'],
+    ['合伙人', '合伙人'], ['个体经营', '个体经营'], ['自由职业', '自由职业'], ['其他', '其他']];
+
   const COURTESY_DATE_FIELDS = ['solarBirthday', 'metAt', 'lastContactAt', 'nextFollowUpAt', 'eventTime'];
   const COURTESY_REQUIRED = new Set(['title', 'personName', 'eventTime']);
   const COURTESY_GROUPS = [
@@ -1484,23 +1553,23 @@
       fields: [
         ['title', '标题'],
         ['personName', '姓名'],
-        ['gender', '性别', 'select', [['', '未填写'], ['男', '男'], ['女', '女'], ['其他', '其他']]],
+        ['gender', '性别', 'select', GENDER_OPTIONS],
         ['solarBirthday', '公历生日', 'date'],
         ['lunarBirthday', '农历生日'],
-        ['zodiac', '属相'],
-        ['nativePlace', '籍贯'],
-        ['currentResidence', '现居地']
+        ['zodiac', '属相', 'select', ZODIAC_OPTIONS],
+        ['nativePlace', '籍贯', 'region'],
+        ['currentResidence', '现居地', 'region']
       ]
     },
     {
       title: '关系信息',
       fields: [
-        ['relationSource', '关系来源'],
-        ['relationLevel', '关系等级'],
+        ['relationSource', '关系来源', 'select', RELATION_SOURCE_OPTIONS],
+        ['relationLevel', '关系等级', 'select', RELATION_LEVEL_OPTIONS],
         ['metAt', '认识时间', 'date'],
         ['mutualFriends', '共同好友'],
         ['introducer', '中间人'],
-        ['meetingFrequency', '见面频率']
+        ['meetingFrequency', '见面频率', 'select', MEETING_FREQUENCY_OPTIONS]
       ]
     },
     {
@@ -1509,14 +1578,14 @@
         ['phone', '手机号'],
         ['weChat', '微信'],
         ['company', '单位'],
-        ['position', '岗位'],
-        ['industry', '行业']
+        ['position', '岗位', 'select', POSITION_OPTIONS],
+        ['industry', '行业', 'industry']
       ]
     },
     {
       title: '家庭情况',
       fields: [
-        ['maritalStatus', '婚姻状态'],
+        ['maritalStatus', '婚姻状态', 'select', MARITAL_OPTIONS],
         ['spouseInfo', '配偶信息'],
         ['childrenInfo', '子女情况']
       ]
@@ -1527,9 +1596,9 @@
         ['interests', '兴趣', 'textarea'],
         ['hobbies', '爱好', 'textarea'],
         ['specialty', '特长'],
-        ['dietHabits', '饮食习惯'],
+        ['dietHabits', '饮食习惯', 'select', DIET_OPTIONS],
         ['dietaryRestrictions', '忌口过敏'],
-        ['smokingDrinking', '烟酒偏好'],
+        ['smokingDrinking', '烟酒偏好', 'select', SMOKING_OPTIONS],
         ['taboos', '禁忌雷区'],
         ['personalityTags', '性格标签'],
         ['habits', '习惯', 'textarea']
@@ -1568,11 +1637,6 @@
     }
   ];
 
-  const ZODIAC_OPTIONS = [['', '未填写'], ['鼠', '鼠'], ['牛', '牛'], ['虎', '虎'], ['兔', '兔'],
-    ['龙', '龙'], ['蛇', '蛇'], ['马', '马'], ['羊', '羊'], ['猴', '猴'], ['鸡', '鸡'], ['狗', '狗'], ['猪', '猪']];
-  const MARITAL_OPTIONS = [['', '未填写'], ['未婚', '未婚'], ['已婚', '已婚'], ['离异', '离异'], ['丧偶', '丧偶']];
-  const GENDER_OPTIONS = [['', '未填写'], ['男', '男'], ['女', '女'], ['其他', '其他']];
-
   const PERSONAL_GROUPS = [
     {
       title: '基本信息',
@@ -1599,8 +1663,8 @@
       fields: [
         ['weChat', '微信'],
         ['company', '单位'],
-        ['position', '岗位'],
-        ['industry', '行业']
+        ['position', '岗位', 'select', POSITION_OPTIONS],
+        ['industry', '行业', 'industry']
       ]
     },
     {
@@ -1617,9 +1681,9 @@
         ['interests', '兴趣', 'textarea'],
         ['hobbies', '爱好', 'textarea'],
         ['specialty', '特长'],
-        ['dietHabits', '饮食习惯'],
+        ['dietHabits', '饮食习惯', 'select', DIET_OPTIONS],
         ['dietaryRestrictions', '忌口过敏'],
-        ['smokingDrinking', '烟酒偏好'],
+        ['smokingDrinking', '烟酒偏好', 'select', SMOKING_OPTIONS],
         ['taboos', '禁忌雷区'],
         ['personalityTags', '性格标签'],
         ['habits', '习惯', 'textarea']
@@ -1658,13 +1722,20 @@
       return field(label, name, toDateInputValue(value), 'date', required);
     }
     if (type === 'select') {
-      return selectField(label, name, options, value || '', required);
+      const list = Array.isArray(options) ? options.slice() : [];
+      if (value && !list.some(([optionValue]) => String(optionValue) === String(value))) {
+        list.push([value, value]);
+      }
+      return selectField(label, name, list, value || '', required);
     }
     if (type === 'textarea') {
       return textareaField(label, name, value, 'rows="3"');
     }
     if (type === 'region') {
       return regionFieldHTML(label, name, value);
+    }
+    if (type === 'industry') {
+      return industryFieldHTML(label, name, value);
     }
     return field(label, name, value, 'text', required);
   }
@@ -1724,6 +1795,7 @@
         <button class="tab ${tab === 'form' ? 'active' : ''}" data-action="courtesy-tab" data-tab="form">${editing ? '编辑' : '新增'}</button>
       </div>
       ${tab === 'list' ? courtesyListHTML(notes) : courtesyFormCardHTML(editing)}`;
+    if (tab !== 'list') fillIndustrySelects(main).catch(() => {});
   }
 
   function courtesyListHTML(notes) {
