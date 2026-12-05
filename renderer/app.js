@@ -540,6 +540,10 @@
   }
 
   function navTo(view) {
+    if (state.view === 'website' && state.data.websiteDirty) {
+      if (view === 'website') return;
+      if (!confirm('官网页有未保存的修改，确定离开吗？')) return;
+    }
     state.view = view;
     render();
     loadView();
@@ -549,6 +553,10 @@
     const main = $('#view');
     if (!main) return;
     main.classList.remove('help-view');
+    if (state.view !== 'website') {
+      main.classList.remove('website-view');
+      main.closest('.main')?.classList.remove('website-focus');
+    }
     try {
       switch (state.view) {
         case 'home': await loadHome(main); break;
@@ -578,6 +586,8 @@
         default: main.innerHTML = '<div class="empty">未知页面</div>';
       }
     } catch (error) {
+      main.classList.remove('website-view');
+      main.closest('.main')?.classList.remove('website-focus');
       main.innerHTML = `<div class="card">加载失败：${esc(error.message)}</div>`;
     }
   }
@@ -2730,101 +2740,813 @@
       </div>`;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* 官网工作台                                                          */
+  /* ------------------------------------------------------------------ */
+
+  const WEBSITE_ICONS = {
+    brand: '<path d="M3 6.5h10M4 6.5v6.5h8V6.5M3 6.5 4.5 3.5h7L13 6.5"/><path d="M6.5 13V9.5h3V13"/>',
+    contact: '<path d="M4.2 3.5h2l1 2.6-1.3.9a7.4 7.4 0 0 0 3.1 3.1l.9-1.3 2.6 1v2a1.1 1.1 0 0 1-1.2 1.1A10.2 10.2 0 0 1 3.1 4.7 1.1 1.1 0 0 1 4.2 3.5Z"/>',
+    home: '<path d="M2.5 7.8 8 3l5.5 4.8M4 6.8v6h8v-6"/><path d="M6.8 12.8V9.6h2.4v3.2"/>',
+    about: '<circle cx="8" cy="8" r="5.4"/><path d="M8 7.2v3.2M8 5.3v.1"/>',
+    products: '<rect x="3" y="3" width="4.2" height="4.2" rx="1"/><rect x="8.8" y="3" width="4.2" height="4.2" rx="1"/><rect x="3" y="8.8" width="4.2" height="4.2" rx="1"/><rect x="8.8" y="8.8" width="4.2" height="4.2" rx="1"/>',
+    solutions: '<path d="m8 2.8 5 3.2-5 3.2-5-3.2 5-3.2Z"/><path d="m3 8.4 5 3.2 5-3.2M3 11.1l5 3.2 5-3.2"/>',
+    cases: '<rect x="3" y="5" width="10" height="7.5" rx="1.5"/><path d="M6 5V3.8h4V5M3 8h10"/>',
+    news: '<path d="M3 3.8h8.5A1.5 1.5 0 0 1 13 5.3v7.1H4.5A1.5 1.5 0 0 1 3 10.9V3.8Z"/><path d="M5 6h5M5 8.2h5M5 10.4h3"/>',
+    careers: '<circle cx="8" cy="5.5" r="2.4"/><path d="M3.5 13c.4-2.6 2.1-4 4.5-4s4.1 1.4 4.5 4"/>',
+    contactPage: '<rect x="2.8" y="4" width="10.4" height="8" rx="1.5"/><path d="m3.4 5 4.6 3.4L12.6 5"/>',
+    cta: '<path d="M3 7.2v1.6l1.8.8v2.1h1.7v-1.5l5 2.1V4.7l-5 2.1H4.8L3 7.2Z"/><path d="M12 6.2a2 2 0 0 1 0 3.6"/>',
+    footer: '<rect x="3" y="3" width="10" height="10" rx="1.5"/><path d="M3 9.8h10"/>',
+    eye: '<path d="M2.2 8s2.1-3.5 5.8-3.5S13.8 8 13.8 8s-2.1 3.5-5.8 3.5S2.2 8 2.2 8Z"/><circle cx="8" cy="8" r="1.6"/>',
+    sparkles: '<path d="m8 2.5.9 2.7 2.7.9-2.7.9L8 9.7l-.9-2.7-2.7-.9 2.7-.9L8 2.5Z"/><path d="m12.4 9.6.4 1.2 1.2.4-1.2.4-.4 1.2-.4-1.2-1.2-.4 1.2-.4.4-1.2Z"/>',
+    refresh: '<path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4"/><path d="M12.8 3.8v3h-3"/>',
+    copy: '<rect x="5.5" y="5.5" width="7" height="7" rx="1.2"/><path d="M10.5 5.5v-1A1.5 1.5 0 0 0 9 3H4.5A1.5 1.5 0 0 0 3 4.5V9a1.5 1.5 0 0 0 1.5 1.5h1"/>',
+    lock: '<rect x="4" y="7" width="8" height="5.5" rx="1.3"/><path d="M5.8 7V5.6a2.2 2.2 0 0 1 4.4 0V7"/>',
+    external: '<path d="M9.5 3.5h3v3M12.5 3.5 7.8 8.2"/><path d="M7.2 4.5H4.5A1.5 1.5 0 0 0 3 6v5.5A1.5 1.5 0 0 0 4.5 13H10a1.5 1.5 0 0 0 1.5-1.5V8.8"/>',
+    up: '<path d="M8 12V4M4.8 7.2 8 4l3.2 3.2"/>',
+    down: '<path d="M8 4v8M4.8 8.8 8 12l3.2-3.2"/>',
+    trash: '<path d="M4 5h8M6.2 5V3.8h3.6V5M5.2 5l.4 7h4.8l.4-7"/>',
+    plus: '<path d="M8 3.5v9M3.5 8h9"/>',
+    code: '<path d="m5.5 5-3 3 3 3M10.5 5l3 3-3 3"/>'
+  };
+
+  const WEBSITE_SECTION_META = {
+    brand: { icon: 'brand', group: '站点', description: '站点名称、Logo、备案与搜索信息' },
+    contact: { icon: 'contact', group: '站点', description: '公开电话、邮箱、地址与办公地点' },
+    home: { icon: 'home', group: '内容', description: '首屏、数据、能力与首页各区块标题' },
+    about: { icon: 'about', group: '内容', description: '公司介绍、价值观、发展历程与团队' },
+    products: { icon: 'products', group: '内容', description: '服务列表与交付保障' },
+    solutions: { icon: 'solutions', group: '内容', description: '行业方案与合作流程' },
+    cases: { icon: 'cases', group: '内容', description: '客户案例、评价与合作伙伴' },
+    news: { icon: 'news', group: '内容', description: '新闻与洞察' },
+    careers: { icon: 'careers', group: '内容', description: '团队介绍、员工福利与热招职位' },
+    contactPage: { icon: 'contactPage', group: '内容', description: '联系页需求类型与常见问题' },
+    cta: { icon: 'cta', group: '收尾', description: '各页底部的行动号召' },
+    footer: { icon: 'footer', group: '收尾', description: '页脚说明与栏目链接' }
+  };
+
+  function websiteIcon(name) {
+    const path = WEBSITE_ICONS[name] || WEBSITE_ICONS.about;
+    return `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+  }
+
+  function websiteSectionMeta(section) {
+    return WEBSITE_SECTION_META[section?.id] || { icon: 'about', group: '内容', description: '' };
+  }
+
+  function websiteStatusInfo(status) {
+    switch (status) {
+      case 'Active':
+      case 'PanelActive':
+        return { text: '已发布', tone: 'ok' };
+      case 'EngineReady':
+        return { text: '已生成，待同步', tone: 'info' };
+      case 'PanelFailed':
+        return { text: '发布失败', tone: 'bad' };
+      case 'NotConfigured':
+        return { text: '未配置', tone: 'warn' };
+      case 'Pending':
+        return { text: '待发布', tone: 'warn' };
+      case 'Draft':
+        return { text: '草稿', tone: '' };
+      default:
+        return { text: status || '未发布', tone: '' };
+    }
+  }
+
+  function websiteSiteMark() {
+    const draft = state.data.websiteDraft || {};
+    const mark = websiteValueAt(draft, 'brand.mark')
+      || websiteValueAt(draft, 'brand.shortName')
+      || websiteValueAt(draft, 'brand.name')
+      || '官';
+    return String(mark).trim().slice(0, 2).toUpperCase();
+  }
+
+  function websiteFieldId(path) {
+    return `wf-${String(path || '').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
   function websiteTemplatesOrDefault(templates) {
     if (Array.isArray(templates) && templates.length) return templates;
     return [{ id: 'default', name: '企业官网', description: '默认官网模板', category: 'website' }];
   }
 
   function websiteTemplateSelect(templates, current) {
-    return `<select name="templateId">${websiteTemplatesOrDefault(templates).map(t => `
-      <option value="${esc(t.id)}" ${t.id === current ? 'selected' : ''}>${esc(t.name)} — ${esc(t.description || '')}</option>
+    return `<select name="templateId" aria-label="站点模板">${websiteTemplatesOrDefault(templates).map(template => `
+      <option value="${esc(template.id)}" ${template.id === current ? 'selected' : ''}>${esc(template.name)}</option>
     `).join('')}</select>`;
   }
 
   async function loadWebsite(main) {
+    main.classList.add('website-view');
+    main.closest('.main')?.classList.add('website-focus');
+    main.innerHTML = websiteLoadingHTML();
+
     const [templates, site] = await Promise.all([
       api('/api/org/website/templates').catch(() => []),
       api('/api/org/website')
     ]);
     state.data.website = site;
     state.data.websiteTemplates = templates;
-    main.innerHTML = site.siteId ? websiteEditHTML(site, templates) : websiteCreateHTML(templates);
+
+    if (!site.siteId) {
+      state.data.websiteSchema = null;
+      state.data.websiteDraft = null;
+      state.data.websiteDirty = false;
+      main.innerHTML = websiteCreateHTML(templates);
+      return;
+    }
+
+    const remoteSchema = await api(
+      `/api/org/website/schema?templateId=${encodeURIComponent(site.templateId || 'default')}`
+    ).catch(() => null);
+    // 服务端还是旧版本时，用随客户端打包的 schema 兜底，动态表单仍可渲染。
+    const normalizedRemote = normalizeWebsiteSchema(remoteSchema);
+    state.data.websiteSchema = normalizedRemote?.sections?.length
+      ? normalizedRemote
+      : normalizeWebsiteSchema(window.WEBSITE_SCHEMA);
+    state.data.websiteDraft = state.data.websiteSchema
+      ? deepClone(site.content && typeof site.content === 'object' ? site.content : {})
+      : null;
+    state.data.websiteDirty = false;
+
+    const sections = state.data.websiteSchema?.sections || [];
+    if (!sections.some(section => section.id === state.data.websiteSection)) {
+      state.data.websiteSection = sections[0]?.id || 'brand';
+    }
+
+    main.innerHTML = websiteEditHTML(site, templates);
+  }
+
+  function websiteLoadingHTML() {
+    const rows = Array.from({ length: 8 }, (_, index) =>
+      `<div class="site-skeleton-row" style="width:${58 + ((index * 13) % 34)}%"></div>`
+    ).join('');
+    return `
+      <div class="website-page website-loading">
+        <div class="website-toolbar">
+          <div class="website-toolbar-lead">
+            <div class="website-toolbar-title">官网</div>
+            <div class="website-toolbar-sub">正在读取站点…</div>
+          </div>
+        </div>
+        <div class="website-workbench">
+          <div class="website-sections">${rows}</div>
+          <div class="website-canvas">
+            <div class="website-canvas-inner">
+              <div class="site-skeleton-banner"></div>
+              <div class="site-skeleton-group"></div>
+              <div class="site-skeleton-group"></div>
+              <div class="site-skeleton-group"></div>
+            </div>
+          </div>
+        </div>
+      </div>`;
   }
 
   function websiteCreateHTML(templates) {
     const org = state.user.organization || {};
+    const defaultTemplate = websiteTemplatesOrDefault(templates)[0]?.id || 'default';
     return `
-      <div class="card">
-        <h3>创建官网</h3>
-        <div class="card-sub">填写品牌与联系方式，选择模板和域名；创建后可继续编辑完整内容并发布。</div>
-        <form data-form="create-website" style="margin-top:12px">
-          <div class="split">
-            ${field('公司名称', 'companyName', org.name || '', 'text', 'required')}
-            ${field('品牌简称', 'shortName', org.name || '')}
+      <form data-form="create-website" class="website-page" novalidate>
+        <div class="website-toolbar">
+          <div class="website-toolbar-lead">
+            <div class="website-toolbar-title">新建官网</div>
+            <div class="website-toolbar-sub">为组织建立独立官网</div>
           </div>
-          <div class="split">
-            ${field('英文名', 'englishName', '')}
-            ${field('品牌标语', 'tagline', '')}
+          <div class="website-toolbar-actions">
+            <button type="submit" class="site-btn primary">创建官网</button>
           </div>
-          ${textareaField('公司简介', 'description', org.introduction || '')}
-          <div class="split">
-            ${field('联系电话', 'phone', org.contactPhone || '')}
-            ${field('邮箱', 'email', '')}
+        </div>
+        <div class="website-canvas website-create-canvas">
+          <div class="website-create">
+            <aside class="website-create-preview">
+              <div class="create-preview-card">
+                <div class="create-preview-top">
+                  <span class="create-preview-mark">${esc(String(org.name || '企').slice(0, 1))}</span>
+                  <span class="create-preview-dots">•••</span>
+                </div>
+                <div class="create-preview-title">${esc(org.name || '你的组织')}</div>
+                <div class="create-preview-line w80"></div>
+                <div class="create-preview-line w60"></div>
+                <div class="create-preview-blocks"><span></span><span></span><span></span></div>
+                <div class="create-preview-caption">官网首页预览</div>
+              </div>
+              <ol class="create-steps">
+                <li>填写品牌与联系方式，自动带入组织资料</li>
+                <li>选择模板和域名，域名创建后锁定</li>
+                <li>生成初稿，保存后即可发布</li>
+              </ol>
+            </aside>
+            <div class="website-create-form">
+              ${websiteCreateGroup('品牌', [
+                websiteCreateRow('公司名称', 'companyName', org.name || '', { required: true, placeholder: '公司全称' }),
+                websiteCreateRow('品牌简称', 'shortName', org.name || '', { placeholder: '显示在页头和标题' }),
+                websiteCreateRow('英文名称', 'englishName', '', { placeholder: 'English Name' }),
+                websiteCreateRow('品牌标语', 'tagline', '', { placeholder: '一句话说明业务' }),
+                websiteCreateRow('公司简介', 'description', org.introduction || '', { textarea: true, full: true, rows: 4, placeholder: '对外介绍公司的业务与优势' })
+              ])}
+              ${websiteCreateGroup('联系方式', [
+                websiteCreateRow('联系电话', 'phone', org.contactPhone || '', { placeholder: '公开电话' }),
+                websiteCreateRow('邮箱', 'email', '', { placeholder: 'name@example.com' }),
+                websiteCreateRow('微信', 'wechat', '', { placeholder: '微信说明或二维码地址' }),
+                websiteCreateRow('公司地址', 'address', org.address || '', { full: true, placeholder: '公开地址' })
+              ])}
+              ${websiteCreateGroup('站点', [
+                websiteCreateRow('服务 / 业务', 'services', '', { full: true, placeholder: '官网、小程序、系统集成（逗号分隔）' }),
+                websiteCreateRow('服务地区', 'serviceArea', '', { placeholder: '全国、西安' }),
+                websiteCreateRow('站点模板', 'templateId', '', { select: websiteTemplateSelect(templates, defaultTemplate) }),
+                websiteCreateRow('官网域名', 'host', '', { full: true, placeholder: '留空自动分配；创建后不可修改', help: '自填域名需自行解析并准备证书；创建后域名锁定，只能查看和复制。' })
+              ])}
+              ${websiteCreateGroup('生成方式', [
+                websiteSwitchRow('用 AI 生成初稿', 'generateWithAi', true, '取消后使用默认模板生成基础内容。'),
+                websiteSwitchRow('创建后立即发布', 'publish', false, '发布会写出引擎并同步到官网，建议先预览再发布。'),
+                websiteCreateRow('AI 补充要求', 'instructions', '', { textarea: true, full: true, rows: 3, placeholder: '例如：突出本地服务，语气更专业' })
+              ])}
+            </div>
           </div>
-          <div class="split">
-            ${field('微信', 'wechat', '')}
-            ${field('公司地址', 'address', org.address || '')}
-          </div>
-          <div class="split">
-            ${field('SEO 关键词', 'keywords', '')}
-            ${field('服务 / 业务', 'services', '')}
-          </div>
-          <div class="split">
-            ${field('服务地区', 'serviceArea', '')}
-            <label class="field"><span>站点模板</span>${websiteTemplateSelect(templates, 'default')}</label>
-          </div>
-          ${field('官网域名', 'host', '', 'text', 'placeholder="留空自动分配；自填域名需自行解析并准备证书"')}
-          <div class="row">
-            <label class="small"><input type="checkbox" name="generateWithAi" checked style="width:auto"> 用 AI 生成初稿</label>
-            <label class="small"><input type="checkbox" name="publish" style="width:auto"> 创建后立即发布</label>
-          </div>
-          ${textareaField('AI 补充要求（可选）', 'instructions', '')}
-          <button class="primary" type="submit">创建官网</button>
-        </form>
-      </div>`;
+        </div>
+      </form>`;
+  }
+
+  function websiteCreateGroup(title, rows) {
+    return `<section class="site-group">
+      <div class="site-group-head"><h4>${esc(title)}</h4></div>
+      <div class="site-group-body">${rows.join('')}</div>
+    </section>`;
+  }
+
+  function websiteCreateRow(label, name, value = '', options = {}) {
+    const id = `create-${name}`;
+    const required = options.required ? ' <em>*</em>' : '';
+    const help = options.help ? `<div class="site-help">${esc(options.help)}</div>` : '';
+    let control;
+    if (options.select) {
+      control = options.select;
+    } else if (options.textarea) {
+      control = `<textarea id="${id}" name="${name}" rows="${options.rows || 3}" placeholder="${esc(options.placeholder || '')}">${esc(value ?? '')}</textarea>`;
+    } else {
+      control = `<input id="${id}" name="${esc(name)}" value="${esc(value ?? '')}" placeholder="${esc(options.placeholder || '')}" ${options.required ? 'required' : ''}>`;
+    }
+    const labelHtml = options.select
+      ? `<div class="site-label">${esc(label)}${required}</div>`
+      : `<label class="site-label" for="${id}">${esc(label)}${required}</label>`;
+    return `<div class="site-row${options.full ? ' is-full' : ''}" data-field-row="${esc(name)}">
+      ${labelHtml}
+      <div class="site-control">${control}${help}</div>
+    </div>`;
+  }
+
+  function websiteSwitchRow(label, name, checked, help) {
+    const id = `create-${name}`;
+    return `<div class="site-row">
+      <label class="site-label" for="${id}">${esc(label)}</label>
+      <div class="site-control">
+        <label class="site-switch">
+          <input id="${id}" type="checkbox" name="${esc(name)}" ${checked ? 'checked' : ''}>
+          <span class="site-switch-track"></span>
+        </label>
+        ${help ? `<div class="site-help">${esc(help)}</div>` : ''}
+      </div>
+    </div>`;
   }
 
   function websiteEditHTML(site, templates) {
-    const currentTemplate = site.templateId || 'default';
-    const contentText = JSON.stringify(site.content || {}, null, 2);
-    const templateName = websiteTemplatesOrDefault(templates).find(t => t.id === currentTemplate)?.name || currentTemplate;
-    return `
-      <div class="card">
-        <div class="row">
-          <h3 class="spacer">组织官网</h3>
-          ${pill(site.status || '未发布', site.status === 'Active' ? 'ok' : site.status === 'PanelFailed' ? 'bad' : 'warn')}
-          ${site.siteUrl ? `<a href="${esc(site.siteUrl)}" target="_blank" rel="noreferrer">${esc(site.siteUrl)}</a>` : '<span class="small muted">发布后生成访问地址</span>'}
+    const schema = state.data.websiteSchema;
+    return `<form data-form="update-website" class="website-page" novalidate>
+      ${websiteToolbarHTML(site)}
+      ${schema ? websiteEditorHTML(schema, site, templates) : websiteRawEditorHTML(site, templates)}
+    </form>`;
+  }
+
+  function websiteToolbarHTML(site) {
+    const dirty = state.data.websiteDirty === true;
+    return `<div class="website-toolbar">
+      <div class="website-toolbar-lead">
+        <div class="website-toolbar-title">官网</div>
+        <div class="website-toolbar-sub">内容、模板与发布</div>
+      </div>
+      <div class="website-toolbar-actions">
+        <span class="website-save-state ${dirty ? 'is-dirty' : ''}" data-website-dirty aria-live="polite">
+          <span class="site-dot"></span><span>${dirty ? '未保存' : '已保存'}</span>
+        </span>
+        <button type="button" class="site-icon-btn" data-action="refresh" title="刷新" aria-label="刷新">${websiteIcon('refresh')}</button>
+        <button type="button" class="site-btn" data-action="preview-website">${websiteIcon('eye')}预览</button>
+        <button type="submit" class="site-btn">保存</button>
+        <button type="button" class="site-btn primary" data-action="publish-website">发布</button>
+      </div>
+    </div>`;
+  }
+
+  function websiteSiteBarHTML(site, templates) {
+    const current = site.templateId || 'default';
+    const status = websiteStatusInfo(site.status);
+    const mark = websiteSiteMark();
+    return `<div class="site-banner">
+      <div class="site-banner-mark">${esc(mark)}</div>
+      <div class="site-banner-copy">
+        <div class="site-banner-title">
+          <span class="site-domain">${esc(site.host || '未分配域名')}</span>
+          <span class="site-domain-lock" role="img" aria-label="域名创建后不可修改" title="域名创建后不可修改">${websiteIcon('lock')}</span>
+          <button type="button" class="site-icon-btn" data-action="copy-credit" data-text="${esc(site.host || '')}" title="复制域名" aria-label="复制域名">${websiteIcon('copy')}</button>
         </div>
-        <div class="card-sub">当前模板：${esc(templateName)} · content 保存/发布时会整包推送</div>
-        ${site.lastError ? `<div class="pill bad" style="margin-top:8px">${esc(site.lastError)}</div>` : ''}
-        <form data-form="update-website" style="margin-top:12px">
-          <div class="split">
-            ${field('官网域名', 'host', site.host || '')}
-            <label class="field"><span>站点模板</span>${websiteTemplateSelect(templates, currentTemplate)}</label>
+        <div class="site-banner-meta">
+          <span class="site-status ${status.tone}"><span class="site-status-dot"></span>${esc(status.text)}</span>
+        </div>
+      </div>
+      <div class="site-banner-actions">
+        <label class="site-template"><span>模板</span>${websiteTemplateSelect(templates, current)}</label>
+        <button type="button" class="site-btn" data-action="open-website-ai">${websiteIcon('sparkles')}AI 生成</button>
+        ${site.siteUrl ? `<a class="site-link" href="${esc(site.siteUrl)}" target="_blank" rel="noreferrer">打开网站${websiteIcon('external')}</a>` : ''}
+      </div>
+    </div>`;
+  }
+
+  function websiteRawEditorHTML(site, templates) {
+    return `<div class="website-workbench">
+      <nav class="website-sections" aria-label="官网内容分区">
+        <div class="website-section-group">
+          <span>站点</span>
+          <div class="website-section active" aria-current="true">${websiteIcon('code')}<span>官网内容</span></div>
+        </div>
+      </nav>
+      <div class="website-canvas">
+        <div class="website-canvas-inner">
+          ${websiteSiteBarHTML(site, templates)}
+          <div class="site-section-head">
+            <h3>官网内容</h3>
+            <p>没有读取到动态表单 schema，已回退到 JSON 编辑。</p>
           </div>
-          ${field('AI 补充要求（可选）', 'instructions', '')}
-          <label class="field"><span>完整 content JSON</span><textarea name="content" class="mono" style="min-height:360px">${esc(contentText)}</textarea></label>
-          <div class="row">
-            <button class="primary" type="submit">保存内容</button>
-            <button type="button" data-action="generate-website">AI 生成初稿</button>
-            <button type="button" data-action="preview-website">预览模板</button>
-            <button type="button" class="primary" data-action="publish-website">发布官网</button>
-          </div>
-        </form>
+          <section class="site-group">
+            <div class="site-group-body" style="padding:14px">
+              <label class="field"><span>完整 content JSON</span><textarea name="content" class="mono" style="min-height:420px">${esc(JSON.stringify(site.content || {}, null, 2))}</textarea></label>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function websiteEditorHTML(schema, site, templates) {
+    const sections = schema.sections || [];
+    const activeId = sections.some(section => section.id === state.data.websiteSection)
+      ? state.data.websiteSection
+      : sections[0]?.id;
+    state.data.websiteSection = activeId;
+
+    const groups = ['站点', '内容', '收尾'];
+    const nav = groups.map(label => {
+      const items = sections.filter(section => websiteSectionMeta(section).group === label);
+      if (!items.length) return '';
+      return `<div class="website-section-group">
+        <span>${esc(label)}</span>
+        ${items.map(section => {
+          const meta = websiteSectionMeta(section);
+          const active = section.id === activeId;
+          return `<button type="button" class="website-section ${active ? 'active' : ''}" data-website-section="${esc(section.id)}" ${active ? 'aria-current="true"' : ''}>${websiteIcon(meta.icon)}<span>${esc(section.label || section.id)}</span></button>`;
+        }).join('')}
       </div>`;
+    }).join('');
+
+    const active = sections.find(section => section.id === activeId) || sections[0];
+    const listSchemas = new Map();
+    const panel = active
+      ? websiteSectionPanelHTML(active, listSchemas)
+      : '<div class="empty">该模板暂无可编辑字段，可使用高级 JSON 编辑。</div>';
+    state.data.websiteListSchemas = listSchemas;
+
+    return `<div class="website-workbench">
+      <nav class="website-sections" aria-label="官网内容分区">${nav}</nav>
+      <div class="website-canvas" id="website-canvas">
+        <div class="website-canvas-inner">
+          ${websiteSiteBarHTML(site, templates)}
+          <div class="website-form" id="website-form-panel">${panel}</div>
+          ${websiteAdvancedHTML()}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function websiteAdvancedHTML() {
+    return `<details class="site-advanced" id="website-json-details">
+      <summary>${websiteIcon('code')}高级：编辑 JSON</summary>
+      <textarea id="website-json" class="mono" spellcheck="false"></textarea>
+      <div class="row">
+        <button type="button" class="site-btn" data-website-action="apply-json">应用 JSON 到表单</button>
+        <span class="small muted">应用后仍需点击「保存」。</span>
+      </div>
+    </details>`;
+  }
+
+  function websiteSectionPanelHTML(section, listSchemas) {
+    const meta = websiteSectionMeta(section);
+    return `<div class="site-section-head">
+      <h3>${esc(section.label || section.id)}</h3>
+      ${meta.description ? `<p>${esc(meta.description)}</p>` : ''}
+    </div>
+    ${(section.groups || []).map(group => `<section class="site-group">
+      <div class="site-group-head"><h4>${esc(group.title || '')}</h4></div>
+      <div class="site-group-body">
+        ${(group.fields || []).map(field => websiteFieldHTML(field, '', false, listSchemas)).join('')}
+      </div>
+    </section>`).join('')}`;
+  }
+
+  function websiteFieldHTML(field, basePath, isTitle, listSchemas) {
+    const path = basePath ? `${basePath}.${field.path}` : field.path;
+    const value = websiteValueAt(state.data.websiteDraft || {}, path);
+    const id = websiteFieldId(path);
+    const required = field.required ? ' <em>*</em>' : '';
+    const help = field.help ? `<div class="site-help">${esc(field.help)}</div>` : '';
+    const titleAttr = isTitle ? ' data-website-item-title="1"' : '';
+    const attrs = `data-website-path="${esc(path)}"${titleAttr}`;
+    const rowId = `data-field-row="${esc(path)}"`;
+    const full = field.full || ['textarea', 'lines', 'list', 'image', 'images'].includes(field.type);
+    const rowClass = `site-row${full ? ' is-full' : ''}`;
+
+    if (field.type === 'list') {
+      listSchemas.set(path, field);
+      return `<div class="${rowClass}" ${rowId}>
+        <div class="site-label">${esc(field.label || '')}${required}</div>
+        <div class="site-control">
+          <div class="site-list">${websiteListItemsHTML(field, path, listSchemas)}</div>
+          <button type="button" class="site-btn site-add" data-website-list-action="add" data-website-list-path="${esc(path)}">${websiteIcon('plus')}${esc(field.addLabel || '添加一项')}</button>
+          ${help}
+        </div>
+      </div>`;
+    }
+
+    if (field.type === 'lines') {
+      const text = Array.isArray(value) ? value.join('\n') : String(value ?? '');
+      return `<div class="${rowClass}" ${rowId}>
+        <label class="site-label" for="${id}">${esc(field.label || '')}${required}</label>
+        <div class="site-control">
+          <textarea id="${id}" ${attrs} data-website-lines="1" rows="${field.rows || 4}" placeholder="${esc(field.placeholder || '')}">${esc(text)}</textarea>
+          ${help || '<div class="site-help">每行一条</div>'}
+        </div>
+      </div>`;
+    }
+
+    if (field.type === 'textarea') {
+      return `<div class="${rowClass}" ${rowId}>
+        <label class="site-label" for="${id}">${esc(field.label || '')}${required}</label>
+        <div class="site-control">
+          <textarea id="${id}" ${attrs} rows="${field.rows || 4}" placeholder="${esc(field.placeholder || '')}">${esc(value ?? '')}</textarea>
+          ${help}
+        </div>
+      </div>`;
+    }
+
+    if (field.type === 'image') {
+      const url = String(value ?? '');
+      const preview = url
+        ? `<div class="site-image-preview"><img src="${esc(websitePublicAssetUrl(url))}" alt=""></div>`
+        : '';
+      const helpText = (field.help || '可填写图片地址。')
+        .replace('上传后点击保存生效', '也可在官网自带管理端上传后粘贴地址');
+      return `<div class="${rowClass}" ${rowId}>
+        <label class="site-label" for="${id}">${esc(field.label || '')}${required}</label>
+        <div class="site-control">
+          <input id="${id}" ${attrs} value="${esc(url)}" placeholder="${esc(field.placeholder || 'https://… 或 /assets/uploads/…')}">
+          ${preview}
+          <div class="site-help">${esc(helpText)}</div>
+        </div>
+      </div>`;
+    }
+
+    if (field.type === 'images') {
+      const urls = Array.isArray(value) ? value : [];
+      const previews = urls.filter(Boolean)
+        .map(url => `<img src="${esc(websitePublicAssetUrl(url))}" alt="">`)
+        .join('');
+      const helpText = (field.help || '每行一个图片地址。')
+        .replace('上传后点击保存生效', '可在官网自带管理端上传后粘贴地址');
+      return `<div class="${rowClass}" ${rowId}>
+        <label class="site-label" for="${id}">${esc(field.label || '')}${required}</label>
+        <div class="site-control">
+          <textarea id="${id}" ${attrs} data-website-lines="1" rows="${field.rows || 3}" placeholder="每行一个图片地址">${esc(urls.join('\n'))}</textarea>
+          ${previews ? `<div class="site-image-grid">${previews}</div>` : ''}
+          <div class="site-help">${esc(helpText)}</div>
+        </div>
+      </div>`;
+    }
+
+    if (field.type === 'checkbox') {
+      const checked = value !== false && value !== 'false';
+      return `<div class="site-row" ${rowId}>
+        <label class="site-label" for="${id}">${esc(field.label || '')}${required}</label>
+        <div class="site-control">
+          <label class="site-switch">
+            <input id="${id}" ${attrs} type="checkbox" data-website-boolean="1" ${checked ? 'checked' : ''}>
+            <span class="site-switch-track"></span>
+          </label>
+          ${help}
+        </div>
+      </div>`;
+    }
+
+    return `<div class="${rowClass}" ${rowId}>
+      <label class="site-label" for="${id}">${esc(field.label || '')}${required}</label>
+      <div class="site-control">
+        <input id="${id}" ${attrs} value="${esc(value ?? '')}" ${field.maxlength ? `maxlength="${field.maxlength}"` : ''} placeholder="${esc(field.placeholder || '')}">
+        ${help}
+      </div>
+    </div>`;
+  }
+
+  function websiteListItemsHTML(field, path, listSchemas) {
+    const items = websiteValueAt(state.data.websiteDraft || {}, path);
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) {
+      return '<div class="site-empty"><span>暂无内容</span></div>';
+    }
+
+    return list.map((item, index) => {
+      const itemPath = `${path}.${index}`;
+      const titleValue = field.itemTitle
+        ? websiteValueAt(state.data.websiteDraft, `${itemPath}.${field.itemTitle}`)
+        : '';
+      const title = String(titleValue ?? '').trim();
+      return `<div class="site-list-item">
+        <div class="site-list-head">
+          <span class="site-list-title" data-fallback="第 ${index + 1} 项">${esc(title || `第 ${index + 1} 项`)}</span>
+          <div class="site-list-actions">
+            <button type="button" class="site-icon-btn" data-website-list-action="up" data-website-list-path="${esc(path)}" data-index="${index}" title="上移" aria-label="上移第 ${index + 1} 项" ${index === 0 ? 'disabled' : ''}>${websiteIcon('up')}</button>
+            <button type="button" class="site-icon-btn" data-website-list-action="down" data-website-list-path="${esc(path)}" data-index="${index}" title="下移" aria-label="下移第 ${index + 1} 项" ${index === list.length - 1 ? 'disabled' : ''}>${websiteIcon('down')}</button>
+            <button type="button" class="site-icon-btn" data-website-list-action="remove" data-website-list-path="${esc(path)}" data-index="${index}" title="删除" aria-label="删除第 ${index + 1} 项">${websiteIcon('trash')}</button>
+          </div>
+        </div>
+        <div class="site-list-body">
+          ${(field.fields || []).map(child => websiteFieldHTML(child, itemPath, child.path === field.itemTitle, listSchemas)).join('')}
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function websiteNewListItem(field) {
+    const item = {};
+    (field?.fields || []).forEach(child => {
+      if (child.type === 'list' || child.type === 'lines' || child.type === 'images') item[child.path] = [];
+      else if (child.type === 'checkbox') item[child.path] = true;
+      else item[child.path] = '';
+    });
+    return item;
+  }
+
+  function websiteRenderSection() {
+    const panel = document.getElementById('website-form-panel');
+    if (!panel) return;
+    const schema = state.data.websiteSchema;
+    const section = schema?.sections?.find(item => item.id === state.data.websiteSection);
+    const listSchemas = new Map();
+    panel.innerHTML = section ? websiteSectionPanelHTML(section, listSchemas) : '';
+    state.data.websiteListSchemas = listSchemas;
+  }
+
+  function websiteActivateSection(sectionId) {
+    state.data.websiteSection = sectionId;
+    document.querySelectorAll('.website-section').forEach(button => {
+      const active = button.dataset.websiteSection === sectionId;
+      button.classList.toggle('active', active);
+      if (active) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    });
+    websiteRenderSection();
+    document.getElementById('website-canvas')?.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function websiteMarkDirty(dirty = true) {
+    state.data.websiteDirty = dirty;
+    const label = document.querySelector('[data-website-dirty]');
+    if (!label) return;
+    label.classList.toggle('is-dirty', dirty);
+    const text = label.querySelector('span:last-child');
+    if (text) text.textContent = dirty ? '未保存' : '已保存';
+  }
+
+  function websiteSyncJsonEditor() {
+    const editor = document.getElementById('website-json');
+    if (editor) editor.value = JSON.stringify(state.data.websiteDraft || {}, null, 2);
+  }
+
+  function websiteApplyJson() {
+    const editor = document.getElementById('website-json');
+    if (!editor) return;
+    try {
+      const parsed = JSON.parse(editor.value || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('根节点必须是 JSON 对象');
+      }
+      if (!parsed.brand) {
+        throw new Error('缺少 brand 字段');
+      }
+      state.data.websiteDraft = parsed;
+      websiteMarkDirty();
+      websiteRenderSection();
+      toast('JSON 已应用到表单，请点击「保存」');
+    } catch (error) {
+      toast(`JSON 解析失败：${error.message}`, true);
+    }
+  }
+
+  function websiteHandleListAction(button) {
+    if (!state.data.websiteDraft) return;
+    const path = button.dataset.websiteListPath;
+    const action = button.dataset.websiteListAction;
+    const index = Number(button.dataset.index || -1);
+    const field = state.data.websiteListSchemas?.get(path);
+    const items = websiteValueAt(state.data.websiteDraft || {}, path);
+    const list = Array.isArray(items) ? items : [];
+
+    if (action === 'add') {
+      list.push(websiteNewListItem(field));
+    } else if (action === 'remove' && index >= 0) {
+      list.splice(index, 1);
+    } else if (action === 'up' && index > 0) {
+      [list[index - 1], list[index]] = [list[index], list[index - 1]];
+    } else if (action === 'down' && index >= 0 && index < list.length - 1) {
+      [list[index + 1], list[index]] = [list[index], list[index + 1]];
+    } else {
+      return;
+    }
+
+    websiteSetValue(state.data.websiteDraft, path, list);
+    websiteMarkDirty();
+    websiteRenderSection();
+    if (document.getElementById('website-json-details')?.open) websiteSyncJsonEditor();
+  }
+
+  function websiteValidate(draft, schema) {
+    const errors = [];
+    const visit = (fields, base) => {
+      (fields || []).forEach(field => {
+        const path = base ? `${base}.${field.path}` : field.path;
+        if (field.type === 'list') {
+          const items = websiteValueAt(draft, path);
+          (Array.isArray(items) ? items : []).forEach((item, index) => {
+            visit(field.fields, `${path}.${index}`);
+          });
+          return;
+        }
+
+        const value = websiteValueAt(draft, path);
+        if (field.required && (value === undefined || value === null || String(value).trim() === '')) {
+          errors.push({ path, message: `请填写${field.label || field.path}` });
+          return;
+        }
+
+        if (field.maxlength && typeof value === 'string' && value.length > field.maxlength) {
+          errors.push({ path, message: `${field.label || field.path}不能超过 ${field.maxlength} 个字符` });
+        }
+      });
+    };
+
+    (schema.sections || []).forEach(section => {
+      (section.groups || []).forEach(group => visit(group.fields, ''));
+    });
+    return errors;
+  }
+
+  function websiteSectionForError(schema, path) {
+    const top = String(path || '').split('.')[0];
+    return (schema.sections || []).find(section =>
+      (section.groups || []).some(group =>
+        (group.fields || []).some(field => field.path === top || field.path.startsWith(top + '.'))
+      )
+    )?.id;
+  }
+
+  function websiteClearErrors() {
+    document.querySelectorAll('.site-row.is-invalid').forEach(row => row.classList.remove('is-invalid'));
+    document.querySelectorAll('.site-error').forEach(element => element.remove());
+    document.querySelectorAll('[aria-invalid="true"]').forEach(element => {
+      element.removeAttribute('aria-invalid');
+      element.removeAttribute('aria-describedby');
+    });
+  }
+
+  function websiteShowErrors(errors) {
+    websiteClearErrors();
+    errors.forEach(error => {
+      const row = document.querySelector(`[data-field-row="${CSS.escape(error.path)}"]`);
+      if (!row) return;
+      row.classList.add('is-invalid');
+      const control = row.querySelector('input, textarea, select');
+      const message = document.createElement('div');
+      message.className = 'site-error';
+      message.id = `site-error-${String(error.path).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+      message.textContent = error.message;
+      if (control) {
+        control.setAttribute('aria-invalid', 'true');
+        control.setAttribute('aria-describedby', message.id);
+      }
+      (row.querySelector('.site-control') || row).appendChild(message);
+    });
+    const first = document.querySelector('.site-row.is-invalid');
+    if (first) {
+      first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      first.querySelector('input, textarea, select')?.focus({ preventScroll: true });
+    }
+  }
+
+  function websiteContentForRequest(form) {
+    if (state.data.websiteSchema && state.data.websiteDraft) {
+      return deepClone(state.data.websiteDraft);
+    }
+    const data = Object.fromEntries(new FormData(form));
+    return websiteParseContent(data.content);
+  }
+
+  function websiteContentBytes(content) {
+    try {
+      return new TextEncoder().encode(JSON.stringify(content)).length;
+    } catch {
+      return 0;
+    }
+  }
+
+  function deepClone(value) {
+    try {
+      return JSON.parse(JSON.stringify(value ?? {}));
+    } catch {
+      return {};
+    }
+  }
+
+  function normalizeWebsiteSchema(raw) {
+    if (!raw) return null;
+
+    let sections;
+    if (Array.isArray(raw)) sections = raw;
+    else if (Array.isArray(raw.sections)) sections = raw.sections;
+    else if (Array.isArray(raw.groups)) sections = [{ id: 'content', label: '内容', groups: raw.groups }];
+    else return null;
+
+    // 官网表单不展示 GEO 分区；酒类模板专属分区只在该站点内容确实有 wine 时展示。
+    const hasWine = Boolean(state.data.website?.content?.wine);
+    const filtered = sections.filter(section => {
+      if (!section || !Array.isArray(section.groups)) return false;
+      if (section.id === 'geo') return false;
+      if (section.id === 'wine') return hasWine;
+      return true;
+    });
+
+    return { ...(Array.isArray(raw) ? {} : raw), sections: filtered };
+  }
+
+  function websiteValueAt(object, path) {
+    return String(path || '').split('.').filter(Boolean).reduce((current, key) => {
+      if (current === null || current === undefined) return undefined;
+      return current[key];
+    }, object);
+  }
+
+  function websiteSetValue(object, path, value) {
+    const keys = String(path || '').split('.').filter(Boolean);
+    if (!keys.length) return;
+
+    let current = object;
+    keys.forEach((key, index) => {
+      const last = index === keys.length - 1;
+      const nextKey = keys[index + 1];
+      const indexKey = /^\d+$/.test(key) ? Number(key) : null;
+      const nextIsIndex = /^\d+$/.test(nextKey || '');
+
+      if (last) {
+        if (indexKey !== null && Array.isArray(current)) current[indexKey] = value;
+        else current[key] = value;
+        return;
+      }
+
+      if (indexKey !== null && Array.isArray(current)) {
+        if (current[indexKey] === null || typeof current[indexKey] !== 'object') {
+          current[indexKey] = nextIsIndex ? [] : {};
+        }
+        current = current[indexKey];
+        return;
+      }
+
+      if (current[key] === null || typeof current[key] !== 'object') {
+        current[key] = nextIsIndex ? [] : {};
+      }
+      current = current[key];
+    });
+  }
+
+  function websitePublicAssetUrl(value) {
+    const url = String(value || '').trim();
+    if (!url) return '';
+    if (/^(https?:|data:)/i.test(url)) return url;
+    if (url.startsWith('/')) {
+      const base = String(state.data.website?.siteUrl || '').replace(/\/+$/, '');
+      return base ? base + url : url;
+    }
+    return url;
   }
 
   function websiteParseContent(text) {
+
     let value;
     try {
       value = JSON.parse(text || '{}');
@@ -2839,7 +3561,9 @@
 
   function previewWebsiteFromForm(form) {
     const data = Object.fromEntries(new FormData(form));
-    const content = websiteParseContent(data.content);
+    const content = state.data.websiteSchema && state.data.websiteDraft
+      ? state.data.websiteDraft
+      : websiteParseContent(data.content);
     const templates = websiteTemplatesOrDefault(state.data.websiteTemplates);
     const templateId = data.templateId || state.data.website?.templateId || 'default';
     const templateName = templates.find(t => t.id === templateId)?.name || templateId;
@@ -3149,7 +3873,11 @@
       state.ai = { conversations: [], messages: [], conversationId: null, streaming: false };
       render();
     },
-    'refresh': () => loadView(),
+    'refresh': () => {
+      if (state.view === 'website' && state.data.websiteDirty
+          && !confirm('官网页有未保存的修改，确定刷新吗？')) return;
+      loadView();
+    },
     'toggle-user-menu': () => {
       const menu = document.getElementById('user-menu');
       if (menu) menu.hidden = !menu.hidden;
@@ -3559,18 +4287,17 @@
         loadView();
       } catch (error) { toast(error.message, true); }
     },
-    'generate-website': async (el) => {
-      const form = el.closest('form');
-      if (!form) return;
-      const data = Object.fromEntries(new FormData(form));
-      const result = await api('/api/org/website/generate', {
-        method: 'POST',
-        body: { instructions: data.instructions || '' },
-        timeout: 300000
-      });
-      const textarea = form.querySelector('textarea[name="content"]');
-      if (textarea) textarea.value = JSON.stringify(result.content || {}, null, 2);
-      toast(`AI 初稿已生成${result.totalCostStones ? `，扣 ${result.totalCostStones} 原石` : ''}`);
+    'open-website-ai': () => {
+      showModal('AI 生成初稿', `
+        <form data-form="generate-website" class="website-ai-form">
+          <p class="small muted" style="margin:0 0 12px">AI 会根据组织资料生成一版完整内容。生成会覆盖当前未保存的修改。</p>
+          <label class="field"><span>补充要求（可选）</span><textarea name="instructions" rows="3" placeholder="例如：突出本地服务，语气更专业"></textarea></label>
+          <div class="row row-end">
+            <button type="button" class="site-btn" data-action="close-modal">取消</button>
+            <button type="submit" class="site-btn primary">生成初稿</button>
+          </div>
+        </form>`);
+      setTimeout(() => document.querySelector('.website-ai-form textarea')?.focus(), 60);
     },
     'preview-website': (el) => {
       const form = el.closest('form');
@@ -3580,18 +4307,43 @@
       const form = el.closest('form');
       if (!form) return;
       const data = Object.fromEntries(new FormData(form));
-      const content = websiteParseContent(data.content);
-      const result = await api('/api/org/website/publish', {
-        method: 'POST',
-        body: {
-          host: data.host || '',
-          templateId: data.templateId || 'default',
-          content
-        },
-        timeout: 300000
-      });
-      toast(result.siteUrl ? `已发布：${result.siteUrl}` : '官网已发布');
-      loadView();
+      const content = websiteContentForRequest(form);
+      if (websiteContentBytes(content) > 1024 * 1024) {
+        toast('官网内容超过 1MB，请精简后再发布', true);
+        return;
+      }
+      const schema = state.data.websiteSchema;
+      if (schema) {
+        const errors = websiteValidate(content, schema);
+        if (errors.length) {
+          const sectionId = websiteSectionForError(schema, errors[0].path);
+          if (sectionId && sectionId !== state.data.websiteSection) websiteActivateSection(sectionId);
+          websiteShowErrors(errors);
+          toast(errors[0].message, true);
+          return;
+        }
+      }
+      if (!confirm('发布后官网会立即更新，确定发布吗？')) return;
+
+      el.disabled = true;
+      el.textContent = '发布中…';
+      try {
+        const result = await api('/api/org/website/publish', {
+          method: 'POST',
+          body: {
+            templateId: data.templateId || 'default',
+            content
+          },
+          timeout: 300000
+        });
+        toast(result?.lastError
+          ? `已发布，但需注意：${result.lastError}`
+          : (result?.siteUrl ? `已发布：${result.siteUrl}` : '官网已发布'));
+        loadView();
+      } finally {
+        el.disabled = false;
+        el.textContent = '发布';
+      }
     },
     'geo-suggest-profile': async () => {
       try {
@@ -3867,8 +4619,23 @@
       } catch (error) { toast(error.message, true); }
     },
     'create-website': async (data) => {
+      if (!String(data.companyName || '').trim()) {
+        const input = document.querySelector('input[name="companyName"]');
+        const row = input?.closest('[data-field-row]');
+        if (row) {
+          row.classList.add('is-invalid');
+          row.querySelector('.site-error')?.remove();
+          const message = document.createElement('div');
+          message.className = 'site-error';
+          message.textContent = '请填写公司名称';
+          row.querySelector('.site-control')?.appendChild(message);
+        }
+        input?.focus();
+        toast('请填写公司名称', true);
+        return;
+      }
       try {
-        await api('/api/org/website', {
+        const result = await api('/api/org/website', {
           method: 'POST',
           body: {
             host: data.host || '',
@@ -3891,24 +4658,89 @@
           },
           timeout: 300000
         });
-        toast('官网已创建');
+        toast(result?.lastError ? `官网已创建：${result.lastError}` : '官网已创建');
         loadView();
       } catch (error) { toast(error.message, true); }
     },
-    'update-website': async (data) => {
+    'generate-website': async (data, form) => {
+      if (state.data.websiteDirty && !confirm('AI 生成会覆盖当前未保存的修改，确定继续？')) return;
+      const button = form.querySelector('button[type="submit"]');
+      if (button) {
+        button.disabled = true;
+        button.textContent = '生成中…';
+      }
       try {
-        const content = websiteParseContent(data.content);
-        await api('/api/org/website', {
+        const result = await api('/api/org/website/generate', {
+          method: 'POST',
+          body: { instructions: data.instructions || '' },
+          timeout: 300000
+        });
+        if (state.data.websiteSchema) {
+          state.data.websiteDraft = deepClone(result.content || {});
+          websiteMarkDirty();
+          websiteRenderSection();
+          if (document.getElementById('website-json-details')?.open) websiteSyncJsonEditor();
+        } else {
+          const textarea = document.querySelector('form[data-form="update-website"] textarea[name="content"]');
+          if (textarea) textarea.value = JSON.stringify(result.content || {}, null, 2);
+          websiteMarkDirty();
+        }
+        closeModal();
+        toast(`AI 初稿已生成${result.totalCostStones ? `，扣 ${result.totalCostStones} 原石` : ''}`);
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = '生成初稿';
+        }
+      }
+    },
+    'update-website': async (data, form) => {
+      const saveButton = form.querySelector('button[type="submit"]');
+      try {
+        const content = websiteContentForRequest(form);
+        if (websiteContentBytes(content) > 1024 * 1024) {
+          toast('官网内容超过 1MB，请精简后再保存', true);
+          return;
+        }
+        const schema = state.data.websiteSchema;
+        if (schema) {
+          const errors = websiteValidate(content, schema);
+          if (errors.length) {
+            const sectionId = websiteSectionForError(schema, errors[0].path);
+            if (sectionId && sectionId !== state.data.websiteSection) websiteActivateSection(sectionId);
+            websiteShowErrors(errors);
+            toast(errors[0].message, true);
+            return;
+          }
+        }
+        websiteClearErrors();
+
+        if (saveButton) {
+          saveButton.disabled = true;
+          saveButton.textContent = '保存中…';
+        }
+        const result = await api('/api/org/website', {
           method: 'PUT',
           body: {
-            host: data.host || '',
             templateId: data.templateId || 'default',
             content
           }
         });
-        toast('官网内容已保存');
-        loadView();
-      } catch (error) { toast(error.message, true); }
+        if (result && typeof result === 'object') {
+          state.data.website = { ...(state.data.website || {}), ...result };
+          if (result.content) state.data.websiteDraft = deepClone(result.content);
+        }
+        state.data.websiteDirty = false;
+        websiteMarkDirty(false);
+        toast('已保存');
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        if (saveButton) {
+          saveButton.disabled = false;
+          saveButton.textContent = '保存';
+        }
+      }
     },
     'add-member-type': async (data) => {
       try { await api('/api/org/member-types', { method: 'POST', body: { name: data.name } }); loadView(); }
@@ -4119,6 +4951,91 @@
     if (!input) return;
     clearTimeout(state.data.creditTimer);
     state.data.creditTimer = setTimeout(() => lookupCreditCode(input), 350);
+  });
+
+  // 官网动态表单：输入即写回草稿，不重绘整页，避免输入框失焦。
+  document.addEventListener('input', (event) => {
+    const createRow = event.target.closest('form[data-form="create-website"] [data-field-row]');
+    if (createRow) {
+      createRow.classList.remove('is-invalid');
+      createRow.querySelector('.site-error')?.remove();
+    }
+  });
+
+  document.addEventListener('input', (event) => {
+    if (state.view === 'website' && event.target.matches('form[data-form="update-website"] textarea[name="content"]')) {
+      websiteMarkDirty();
+    }
+    const input = event.target.closest('[data-website-path]');
+    if (!input) return;
+
+    if (!state.data.websiteDraft) state.data.websiteDraft = {};
+    const path = input.dataset.websitePath;
+    const value = input.dataset.websiteBoolean === '1'
+      ? input.checked
+      : input.dataset.websiteLines === '1'
+        ? input.value.split('\n').map(line => line.trim()).filter(Boolean)
+        : input.value;
+
+    websiteSetValue(state.data.websiteDraft, path, value);
+    websiteMarkDirty();
+    if (document.getElementById('website-json-details')?.open) websiteSyncJsonEditor();
+
+    const row = input.closest('[data-field-row]');
+    if (row) {
+      row.classList.remove('is-invalid');
+      row.querySelector('.site-error')?.remove();
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-describedby');
+    }
+
+    if (input.dataset.websiteItemTitle === '1') {
+      const item = input.closest('.site-list-item');
+      const title = item?.querySelector('.site-list-title');
+      if (title) title.textContent = input.value.trim() || title.dataset.fallback || '未命名';
+    }
+  });
+
+  document.addEventListener('click', (event) => {
+    const section = event.target.closest('[data-website-section]');
+    if (section) {
+      websiteActivateSection(section.dataset.websiteSection);
+      return;
+    }
+
+    const action = event.target.closest('[data-website-action]');
+    if (action) {
+      if (action.dataset.websiteAction === 'apply-json') websiteApplyJson();
+      return;
+    }
+
+    const listAction = event.target.closest('[data-website-list-action]');
+    if (listAction) {
+      try {
+        websiteHandleListAction(listAction);
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+  });
+
+  document.addEventListener('toggle', (event) => {
+    if (event.target.id === 'website-json-details' && event.target.open) websiteSyncJsonEditor();
+  }, true);
+
+  document.addEventListener('change', (event) => {
+    const select = event.target.closest('select[name="templateId"]');
+    if (!select || state.view !== 'website' || !state.data.website?.siteId) return;
+    websiteMarkDirty();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return;
+    if (state.view !== 'website') return;
+    const form = document.querySelector('form[data-form="update-website"]');
+    if (!form) return;
+    event.preventDefault();
+    form.requestSubmit();
   });
 
   // ESC 关闭弹窗；被锁定的弹窗（如支付/发稿流程）不响应，避免误关。
