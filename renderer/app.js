@@ -36,7 +36,7 @@
   const BASE_KEY = `qtb_base_url_${APP_ENV}`;
   const LEGACY_BASE_KEY = 'qtb_base_url';
   const DEFAULT_BASE = IS_DEV ? 'http://127.0.0.1:32500' : 'https://qserver.deepbit001.com';
-  const APP_VERSION = '1.0.10033';
+  const APP_VERSION = '1.0.10037';
 
   function initialBaseUrl() {
     const saved = localStorage.getItem(BASE_KEY);
@@ -101,8 +101,28 @@
     return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString('zh-CN');
   }
 
+  const STATUS_LABELS = {
+    Active: '已认证',
+    Pending: '待审核',
+    Approved: '已通过',
+    Rejected: '已驳回',
+    Disabled: '已停用',
+    Expired: '已过期',
+    Draft: '草稿',
+    Published: '已发布',
+    Archived: '已下线',
+    EngineReady: '已生成',
+    PanelFailed: '发布失败',
+    NotConfigured: '未配置'
+  };
+
+  function statusLabel(value) {
+    const text = String(value ?? '');
+    return STATUS_LABELS[text] || text;
+  }
+
   function pill(text, tone = '') {
-    return `<span class="pill ${tone}">${esc(text)}</span>`;
+    return `<span class="pill ${tone}">${esc(statusLabel(text))}</span>`;
   }
 
   function toast(message, isError = false) {
@@ -114,7 +134,15 @@
     toast.timer = setTimeout(() => { el.hidden = true; }, 3200);
   }
 
+  function setPageActions(html = '') {
+    const slot = $('#page-actions');
+    if (!slot) return;
+    slot.innerHTML = html;
+  }
+
   function showModal(title, html, options = {}) {
+    closeSelectMenu();
+    closeDateMenu();
     const dismissible = options.dismissible !== false;
     const modalClass = options.className ? ` ${options.className}` : '';
     const header = options.header === false ? '' : `
@@ -200,7 +228,7 @@
             ${x.isGilded ? pill('鎏金', 'warn') : ''}
           </div>
         </div>
-        <button class="ent-close" data-action="close-modal" aria-label="关闭">✕</button>
+        <button class="ent-close" data-action="close-modal" aria-label="关闭">${appIcon('close')}</button>
       </div>
       <div class="ent-stats">
         ${stat('法定代表人', x.legalPerson)}
@@ -235,11 +263,559 @@
   }
 
   function closeModal() {
+    closeSelectMenu();
+    closeDateMenu();
     $('#modal-root').innerHTML = '';
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Apple 自定义控件：select / 日期 / 确认与输入弹窗                     */
+  /* ------------------------------------------------------------------ */
+
+  let activeSelectMenu = null;
+  let activeDatePicker = null;
+  let uiEnhanceTimer = null;
+
+  function closeSelectMenu() {
+    if (!activeSelectMenu) return;
+    const current = activeSelectMenu;
+    activeSelectMenu = null;
+    current.cleanup?.();
+    current.menu?.remove();
+    current.button?.setAttribute('aria-expanded', 'false');
+  }
+
+  function refreshSelectButton(select) {
+    const wrapper = select.parentElement;
+    if (!wrapper || !wrapper.classList.contains('ui-select-wrap')) return;
+    const button = wrapper.querySelector('.ui-select');
+    if (!button) return;
+    const option = select.options[select.selectedIndex];
+    const text = option ? (option.textContent || '').trim() : '';
+    const label = button.querySelector('.ui-select-label');
+    if (label && label.textContent !== (text || '请选择')) label.textContent = text || '请选择';
+    if (button.disabled !== Boolean(select.disabled)) button.disabled = Boolean(select.disabled);
+    button.setAttribute('aria-expanded', activeSelectMenu?.select === select ? 'true' : 'false');
+  }
+
+  function enhanceSelect(select) {
+    if (select.dataset.uiSelect || select.multiple || select.size > 1) return;
+    select.dataset.uiSelect = '1';
+
+    const wrapper = document.createElement('span');
+    wrapper.className = 'ui-select-wrap';
+    wrapper.dataset.selectName = select.name || '';
+    wrapper.dataset.selectClass = select.className || '';
+    if (select.style.width) wrapper.style.width = select.style.width;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ui-select';
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-expanded', 'false');
+    button.innerHTML = `<span class="ui-select-label"></span>${appIcon('chevron')}`;
+    const fieldLabel = select.closest('.field')?.querySelector('span')?.textContent?.trim();
+    button.setAttribute('aria-label', select.getAttribute('aria-label') || fieldLabel || select.dataset.placeholder || select.name || '选择');
+
+    select.parentNode.insertBefore(wrapper, select);
+    wrapper.appendChild(button);
+    wrapper.appendChild(select);
+    select.classList.add('ui-select-native');
+    select.tabIndex = -1;
+    select.setAttribute('aria-hidden', 'true');
+
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (select.disabled) return;
+      if (activeSelectMenu?.select === select) closeSelectMenu();
+      else openSelectMenu(select, button);
+    });
+    select.addEventListener('change', () => refreshSelectButton(select));
+
+    const observer = new MutationObserver(() => refreshSelectButton(select));
+    observer.observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+    refreshSelectButton(select);
+  }
+
+  function openSelectMenu(select, button) {
+    closeSelectMenu();
+    closeDateMenu();
+
+    const menu = document.createElement('div');
+    menu.className = 'ui-select-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.setAttribute('aria-label', button.getAttribute('aria-label') || '选项');
+
+    const options = Array.from(select.options);
+    if (!options.length) {
+      menu.innerHTML = '<div class="ui-select-empty">暂无可选项</div>';
+    } else {
+      options.forEach((option) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'ui-select-option';
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', option.selected ? 'true' : 'false');
+        item.disabled = option.disabled;
+        item.innerHTML = `<span>${esc((option.textContent || '').trim())}</span>${option.selected ? appIcon('check') : ''}`;
+        item.addEventListener('click', () => {
+          select.value = option.value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          refreshSelectButton(select);
+          closeSelectMenu();
+          button.focus();
+        });
+        menu.appendChild(item);
+      });
+    }
+
+    document.body.appendChild(menu);
+    const rect = button.getBoundingClientRect();
+    menu.style.minWidth = `${Math.max(rect.width, 160)}px`;
+    menu.style.visibility = 'hidden';
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+    let top = rect.bottom + 4;
+    if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 4);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    menu.style.visibility = 'visible';
+    button.setAttribute('aria-expanded', 'true');
+
+    const items = Array.from(menu.querySelectorAll('.ui-select-option:not(:disabled)'));
+    const selected = items.find(item => item.getAttribute('aria-selected') === 'true') || items[0];
+    if (selected) selected.focus({ preventScroll: true });
+
+    const onPointer = (event) => {
+      if (menu.contains(event.target) || button.contains(event.target)) return;
+      closeSelectMenu();
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeSelectMenu();
+        button.focus();
+        return;
+      }
+      if (event.key === 'Tab') {
+        closeSelectMenu();
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      let index = items.indexOf(document.activeElement);
+      if (index < 0) index = 0;
+      if (event.key === 'ArrowDown') index = Math.min(items.length - 1, index + 1);
+      else if (event.key === 'ArrowUp') index = Math.max(0, index - 1);
+      else if (event.key === 'Home') index = 0;
+      else if (event.key === 'End') index = items.length - 1;
+      items[index]?.focus({ preventScroll: true });
+    };
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', closeSelectMenu);
+    window.addEventListener('scroll', closeSelectMenu, true);
+    activeSelectMenu = {
+      select,
+      button,
+      menu,
+      cleanup: () => {
+        document.removeEventListener('pointerdown', onPointer, true);
+        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('resize', closeSelectMenu);
+        window.removeEventListener('scroll', closeSelectMenu, true);
+      }
+    };
+  }
+
+  function closeDateMenu() {
+    if (!activeDatePicker) return;
+    const current = activeDatePicker;
+    activeDatePicker = null;
+    current.cleanup?.();
+    current.menu?.remove();
+    current.button?.setAttribute('aria-expanded', 'false');
+  }
+
+  function pad2(value) {
+    return String(value).padStart(2, '0');
+  }
+
+  function enhanceDate(input) {
+    if (input.dataset.uiDate) return;
+    input.dataset.uiDate = '1';
+
+    const wrapper = document.createElement('span');
+    wrapper.className = 'ui-date-wrap';
+    input.parentNode.insertBefore(wrapper, input);
+    wrapper.appendChild(input);
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ui-date-btn';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-label', input.type === 'datetime-local' ? '选择日期和时间' : '选择日期');
+    button.innerHTML = appIcon('calendar');
+    wrapper.appendChild(button);
+
+    input.classList.add('ui-date-input');
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (input.disabled) return;
+      if (activeDatePicker?.input === input) closeDateMenu();
+      else openDateMenu(input, button);
+    });
+    // 阻止系统日期选择器；点击输入框直接打开自定义日历。
+    input.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (input.disabled) return;
+      if (activeDatePicker?.input !== input) openDateMenu(input, button);
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      if (!input.disabled) openDateMenu(input, button);
+    });
+  }
+
+  function openDateMenu(input, button) {
+    closeSelectMenu();
+    closeDateMenu();
+
+    const isDateTime = input.type === 'datetime-local';
+    const raw = input.value || '';
+    const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+    const now = new Date();
+    let selected = match
+      ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+      : new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    let time = match && match[4] ? `${match[4]}:${match[5]}` : `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+    let viewYear = selected.getFullYear();
+    let viewMonth = selected.getMonth();
+
+    const menu = document.createElement('div');
+    menu.className = 'ui-date-menu';
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', isDateTime ? '选择日期和时间' : '选择日期');
+    menu.innerHTML = `
+      <div class="ui-date-head">
+        <button type="button" class="ui-date-nav is-prev" data-date-prev aria-label="上个月">${appIcon('chevron')}</button>
+        <strong data-date-title></strong>
+        <button type="button" class="ui-date-nav is-next" data-date-next aria-label="下个月">${appIcon('chevron')}</button>
+      </div>
+      <div class="ui-date-week"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+      <div class="ui-date-grid" data-date-grid></div>
+      <div class="ui-date-time" ${isDateTime ? '' : 'hidden'}>
+        <label>时间
+          <input type="text" inputmode="numeric" maxlength="2" data-date-hour value="${time.slice(0, 2)}">
+          <span>:</span>
+          <input type="text" inputmode="numeric" maxlength="2" data-date-minute value="${time.slice(3, 5)}">
+        </label>
+      </div>
+      <div class="ui-date-foot">
+        <button type="button" data-date-today>今天</button>
+        <button type="button" data-date-clear>清除</button>
+        <span class="spacer"></span>
+        ${isDateTime ? '<button type="button" class="primary" data-date-done>完成</button>' : ''}
+      </div>`;
+    document.body.appendChild(menu);
+
+    const grid = menu.querySelector('[data-date-grid]');
+    const title = menu.querySelector('[data-date-title]');
+    const hourInput = menu.querySelector('[data-date-hour]');
+    const minuteInput = menu.querySelector('[data-date-minute]');
+
+    const apply = () => {
+      const date = `${selected.getFullYear()}-${pad2(selected.getMonth() + 1)}-${pad2(selected.getDate())}`;
+      input.value = isDateTime ? `${date}T${time}` : date;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      closeDateMenu();
+      button.focus();
+    };
+
+    const render = () => {
+      title.textContent = `${viewYear}年${viewMonth + 1}月`;
+      const first = new Date(viewYear, viewMonth, 1);
+      const offset = (first.getDay() + 6) % 7;
+      const days = new Date(viewYear, viewMonth + 1, 0).getDate();
+      const cells = [];
+      for (let i = 0; i < offset; i += 1) cells.push('<span></span>');
+      for (let day = 1; day <= days; day += 1) {
+        const isSelected = selected.getFullYear() === viewYear
+          && selected.getMonth() === viewMonth
+          && selected.getDate() === day;
+        const isToday = now.getFullYear() === viewYear
+          && now.getMonth() === viewMonth
+          && now.getDate() === day;
+        cells.push(`<button type="button" class="ui-date-day${isSelected ? ' is-selected' : ''}${isToday ? ' is-today' : ''}" data-date-day="${day}" aria-label="${viewYear}年${viewMonth + 1}月${day}日">${day}</button>`);
+      }
+      while (cells.length % 7 !== 0) cells.push('<span></span>');
+      grid.innerHTML = cells.join('');
+    };
+
+    render();
+    menu.style.visibility = 'hidden';
+    const rect = input.getBoundingClientRect();
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+    let top = rect.bottom + 4;
+    if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 4);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    menu.style.visibility = 'visible';
+    button.setAttribute('aria-expanded', 'true');
+    menu.querySelector('.ui-date-day.is-selected')?.focus({ preventScroll: true });
+
+    menu.querySelector('[data-date-prev]').addEventListener('click', () => {
+      viewMonth -= 1;
+      if (viewMonth < 0) { viewMonth = 11; viewYear -= 1; }
+      render();
+    });
+    menu.querySelector('[data-date-next]').addEventListener('click', () => {
+      viewMonth += 1;
+      if (viewMonth > 11) { viewMonth = 0; viewYear += 1; }
+      render();
+    });
+    grid.addEventListener('click', (event) => {
+      const dayButton = event.target.closest('[data-date-day]');
+      if (!dayButton) return;
+      selected = new Date(viewYear, viewMonth, Number(dayButton.dataset.dateDay));
+      if (isDateTime) render();
+      else apply();
+    });
+    menu.querySelector('[data-date-today]').addEventListener('click', () => {
+      selected = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      viewYear = selected.getFullYear();
+      viewMonth = selected.getMonth();
+      if (isDateTime) render();
+      else apply();
+    });
+    menu.querySelector('[data-date-clear]').addEventListener('click', () => {
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      closeDateMenu();
+      button.focus();
+    });
+    menu.querySelector('[data-date-done]')?.addEventListener('click', apply);
+
+    if (isDateTime) {
+      const syncTime = () => {
+        const hour = Math.min(23, Math.max(0, Number(hourInput.value) || 0));
+        const minute = Math.min(59, Math.max(0, Number(minuteInput.value) || 0));
+        time = `${pad2(hour)}:${pad2(minute)}`;
+      };
+      hourInput.addEventListener('input', () => {
+        hourInput.value = hourInput.value.replace(/\D/g, '').slice(0, 2);
+        syncTime();
+      });
+      minuteInput.addEventListener('input', () => {
+        minuteInput.value = minuteInput.value.replace(/\D/g, '').slice(0, 2);
+        syncTime();
+      });
+      hourInput.addEventListener('blur', () => { hourInput.value = pad2(Number(hourInput.value) || 0); syncTime(); });
+      minuteInput.addEventListener('blur', () => { minuteInput.value = pad2(Number(minuteInput.value) || 0); syncTime(); });
+    }
+
+    const onPointer = (event) => {
+      if (menu.contains(event.target) || button.contains(event.target)) return;
+      closeDateMenu();
+    };
+    const onKey = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeDateMenu();
+      button.focus();
+    };
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', closeDateMenu);
+    window.addEventListener('scroll', closeDateMenu, true);
+    activeDatePicker = {
+      input,
+      button,
+      menu,
+      cleanup: () => {
+        document.removeEventListener('pointerdown', onPointer, true);
+        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('resize', closeDateMenu);
+        window.removeEventListener('scroll', closeDateMenu, true);
+      }
+    };
+  }
+
+  function uiConfirm(options = {}) {
+    return openUIDialog({ ...options, mode: 'confirm' }).then(value => value === true);
+  }
+
+  function uiPrompt(options = {}) {
+    return openUIDialog({ ...options, mode: 'prompt' });
+  }
+
+  function uiAlert(options = {}) {
+    return openUIDialog({ ...options, mode: 'alert' });
+  }
+
+  function openUIDialog({
+    title = '确认',
+    message = '',
+    value = '',
+    placeholder = '',
+    confirmLabel = '确定',
+    cancelLabel = '取消',
+    destructive = false,
+    multiline = false,
+    mode = 'confirm'
+  } = {}) {
+    closeSelectMenu();
+    closeDateMenu();
+    const previous = document.activeElement;
+    return new Promise((resolve) => {
+      const id = `ui-dialog-${Date.now()}`;
+      const root = document.createElement('div');
+      root.className = 'ui-dialog-backdrop';
+      const inputHtml = mode === 'prompt'
+        ? `<div class="ui-dialog-field">${multiline
+          ? `<textarea rows="3" placeholder="${esc(placeholder)}">${esc(value)}</textarea>`
+          : `<input value="${esc(value)}" placeholder="${esc(placeholder)}">`}</div>`
+        : '';
+      root.innerHTML = `
+        <div class="ui-dialog" role="${mode === 'alert' ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-labelledby="${id}">
+          <h3 id="${id}">${esc(title)}</h3>
+          ${message ? `<p class="ui-dialog-message">${esc(message)}</p>` : ''}
+          ${inputHtml}
+          <div class="ui-dialog-actions">
+            ${mode === 'alert' ? '' : `<button type="button" data-ui-cancel>${esc(cancelLabel)}</button>`}
+            <button type="button" data-ui-confirm class="${destructive ? 'danger' : 'primary'}">${esc(confirmLabel)}</button>
+          </div>
+        </div>`;
+      document.body.appendChild(root);
+      const input = root.querySelector('input, textarea');
+      const confirm = root.querySelector('[data-ui-confirm]');
+      const cancel = root.querySelector('[data-ui-cancel]');
+
+      const close = (result) => {
+        document.removeEventListener('keydown', onKey, true);
+        root.remove();
+        previous?.focus?.({ preventScroll: true });
+        resolve(result);
+      };
+      const submit = () => {
+        if (mode === 'prompt') close(input ? input.value : '');
+        else close(true);
+      };
+      const onKey = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          close(mode === 'prompt' ? null : false);
+          return;
+        }
+        if (event.key === 'Enter') {
+          // 焦点在取消/确认按钮上时，交给按钮自己的 Enter 行为。
+          if (document.activeElement === cancel || document.activeElement === confirm) return;
+          if (mode === 'prompt' && multiline && !event.metaKey && !event.ctrlKey) return;
+          event.preventDefault();
+          event.stopPropagation();
+          submit();
+          return;
+        }
+        if (event.key === 'Tab') {
+          const items = [...root.querySelectorAll('button, input, textarea')].filter(item => !item.disabled);
+          if (!items.length) return;
+          event.preventDefault();
+          const index = items.indexOf(document.activeElement);
+          const next = event.shiftKey
+            ? (index <= 0 ? items.length - 1 : index - 1)
+            : (index >= items.length - 1 ? 0 : index + 1);
+          items[next].focus();
+        }
+      };
+
+      confirm.addEventListener('click', submit);
+      cancel?.addEventListener('click', () => close(mode === 'prompt' ? null : false));
+      root.addEventListener('pointerdown', (event) => {
+        if (event.target === root) close(mode === 'prompt' ? null : false);
+      });
+      document.addEventListener('keydown', onKey, true);
+      setTimeout(() => {
+        if (input) {
+          input.focus();
+          input.select?.();
+        } else {
+          confirm.focus();
+        }
+      }, 30);
+    });
+  }
+
+  function enhanceControls() {
+    if (activeSelectMenu && !activeSelectMenu.select.isConnected) closeSelectMenu();
+    if (activeDatePicker && !activeDatePicker.input.isConnected) closeDateMenu();
+    document.querySelectorAll('select:not([data-ui-select])').forEach(enhanceSelect);
+    document.querySelectorAll('input[type="date"]:not([data-ui-date]), input[type="datetime-local"]:not([data-ui-date])').forEach(enhanceDate);
+    document.querySelectorAll('select[data-ui-select]').forEach(refreshSelectButton);
+  }
+
+  function startUIControls() {
+    enhanceControls();
+    const observer = new MutationObserver(() => {
+      clearTimeout(uiEnhanceTimer);
+      uiEnhanceTimer = setTimeout(enhanceControls, 30);
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['disabled']
+    });
   }
 
   function apiUrl(path) {
     return `${state.baseUrl.replace(/\/+$/, '')}${path}`;
+  }
+
+  /** 服务端只分移动端与电脑端，电脑端固定上报 desktop（同一时间只允许一台电脑在线） */
+  const DEVICE_KIND = 'desktop';
+
+  function deviceLabel() {
+    const platform = navigator.userAgentData?.platform || navigator.platform || '';
+    return platform ? `电脑 ${platform}` : '电脑';
+  }
+
+  /** 服务端判定登录态失效：unauthorized 为过期，session_revoked 为同类设备有新登录 */
+  function isSessionExpiredCode(code) {
+    return code === 'unauthorized' || code === 'session_revoked';
+  }
+
+  /** 从 401 响应体里取业务码（unauthorized / session_revoked），解析不出按过期处理 */
+  function sessionCodeFromBody(text) {
+    try {
+      const parsed = JSON.parse(text || '');
+      const code = parsed && parsed.Code != null ? String(parsed.Code) : '';
+      return isSessionExpiredCode(code) ? code : '';
+    } catch {
+      return '';
+    }
+  }
+
+  async function expireSession(code, message) {
+    await clearToken();
+    state.user = null;
+    state.ai = { conversations: [], messages: [], conversationId: null, streaming: false };
+    render();
+    toast(
+      code === 'session_revoked'
+        ? '账号已在其他设备登录，请重新登录'
+        : (message || '登录已过期，请重新登录'),
+      true
+    );
   }
 
   async function api(path, options = {}) {
@@ -269,6 +845,9 @@
         throw new Error(`服务器返回异常（HTTP ${result.status}）`);
       }
       if (envelope.Code !== '0') {
+        if (isSessionExpiredCode(envelope.Code)) {
+          await expireSession(envelope.Code, envelope.Message);
+        }
         throw new Error(envelope.Message || '请求失败');
       }
       return envelope.Data;
@@ -291,6 +870,9 @@
         throw new Error(`服务器返回异常（HTTP ${response.status}）`);
       }
       if (envelope.Code !== '0') {
+        if (isSessionExpiredCode(envelope.Code)) {
+          await expireSession(envelope.Code, envelope.Message);
+        }
         throw new Error(envelope.Message || '请求失败');
       }
       return envelope.Data;
@@ -369,12 +951,50 @@
     help: '帮助'
   };
 
-  const NAV_ICONS = {
-    home: '⌂', dashboard: '▦', annual: '◔', personal: '◉', org: '▣', memberTypes: '▦', memberIdentity: '♙', joinReview: '✓',
-    activities: '◷', opportunities: '▤', procurements: '▥', courtesy: '♡',
-    preferred: '✦', enterprises: '▦', messages: '✉', ai: '◌', geo: '◎', platformContent: '✈', website: '◍',
-    pro: '♛', feedback: '!', update: '↻'
+  const APP_ICON_PATHS = {
+    brand: '<path d="M3 6.5h10M4 6.5v6.5h8V6.5M3 6.5 4.5 3.5h7L13 6.5"/><path d="M6.5 13V9.5h3V13"/>',
+    home: '<path d="M2.5 7.8 8 3l5.5 4.8M4 6.8v6h8v-6"/><path d="M6.8 12.8V9.6h2.4v3.2"/>',
+    dashboard: '<circle cx="8" cy="8" r="5.3"/><path d="m8 8 3.2-2.6"/><circle cx="8" cy="8" r=".6" fill="currentColor" stroke="none"/>',
+    annual: '<rect x="3" y="4.5" width="10" height="8.5" rx="1.5"/><path d="M3 7h10M5.5 3.5v2M10.5 3.5v2"/>',
+    opportunities: '<rect x="3" y="5" width="10" height="7.5" rx="1.5"/><path d="M6 5V3.8h4V5M3 8h10"/>',
+    activities: '<rect x="3" y="4.5" width="10" height="8.5" rx="1.5"/><path d="M3 7h10M5.5 3.5v2M10.5 3.5v2"/><circle cx="8" cy="10" r="1.2"/>',
+    procurements: '<path d="M4 2.8h5l3 3v7.4H4V2.8Z"/><path d="M9 2.8v3h3M6 8h4M6 10.2h4"/>',
+    courtesy: '<path d="M8 13S3 10.2 3 6.7A2.7 2.7 0 0 1 8 5a2.7 2.7 0 0 1 5 1.7C13 10.2 8 13 8 13Z"/>',
+    preferred: '<path d="m8 2.5.9 2.7 2.7.9-2.7.9L8 9.7l-.9-2.7-2.7-.9 2.7-.9L8 2.5Z"/><path d="m12.4 9.6.4 1.2 1.2.4-1.2.4-.4 1.2-.4-1.2-1.2-.4 1.2-.4.4-1.2Z"/>',
+    geo: '<circle cx="8" cy="8" r="5.3"/><path d="M2.7 8h10.6M8 2.7c1.7 1.5 2.6 3.3 2.6 5.3S9.7 11.8 8 13.3C6.3 11.8 5.4 10 5.4 8S6.3 4.2 8 2.7Z"/>',
+    platformContent: '<path d="M13 3 3 7.5l4 1.5 1.5 4L13 3Z"/><path d="M7 9 13 3"/>',
+    website: '<circle cx="8" cy="8" r="5.3"/><path d="m10.8 5.2-1.6 4-4 1.6 1.6-4 4-1.6Z"/>',
+    pro: '<path d="M3 5.2 5.5 7 8 3.8 10.5 7 13 5.2l-1 6.3H4L3 5.2Z"/><path d="M4.5 13h7"/>',
+    messages: '<rect x="2.8" y="4" width="10.4" height="8" rx="1.5"/><path d="m3.4 5 4.6 3.4L12.6 5"/>',
+    ai: '<path d="M3 4.2h10v6.2H8.2L5 13v-2.6H3V4.2Z"/><path d="M5.5 7h5"/>',
+    enterprises: '<path d="M3 13V5l5-2 5 2v8M3 13h10M6 13V9h4v4M6 6h.1M10 6h.1M6 8h.1M10 8h.1"/>',
+    memberTypes: '<rect x="3" y="3" width="4.2" height="4.2" rx="1"/><rect x="8.8" y="3" width="4.2" height="4.2" rx="1"/><rect x="3" y="8.8" width="4.2" height="4.2" rx="1"/><rect x="8.8" y="8.8" width="4.2" height="4.2" rx="1"/>',
+    memberIdentity: '<circle cx="8" cy="5.5" r="2.4"/><path d="M3.5 13c.4-2.6 2.1-4 4.5-4s4.1 1.4 4.5 4"/>',
+    joinReview: '<path d="M8 2.5 12.5 4v3.6c0 2.6-1.8 4.6-4.5 5.7-2.7-1.1-4.5-3.1-4.5-5.7V4L8 2.5Z"/><path d="m6 7.8 1.3 1.3L10.2 6"/>',
+    personal: '<circle cx="8" cy="5.5" r="2.4"/><path d="M3.5 13c.4-2.6 2.1-4 4.5-4s4.1 1.4 4.5 4"/>',
+    org: '<path d="M3 13V5l5-2 5 2v8M3 13h10M6 13V9h4v4M6 6h.1M10 6h.1M6 8h.1M10 8h.1"/>',
+    feedback: '<path d="M3 4.2h10v6.2H8.2L5 13v-2.6H3V4.2Z"/><path d="M8 5.8v2.4M8 9.6v.1"/>',
+    update: '<path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4"/><path d="M12.8 3.8v3h-3"/>',
+    appearance: '<circle cx="8" cy="8" r="5.3"/><path d="M8 2.7a5.3 5.3 0 0 1 0 10.6V2.7Z" fill="currentColor" stroke="none"/>',
+    help: '<circle cx="8" cy="8" r="5.3"/><path d="M6.4 6.2a1.7 1.7 0 1 1 2.4 1.6c-.6.3-.8.6-.8 1.2v.3M8 11.2v.1"/>',
+    close: '<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>',
+    chevron: '<path d="m4.5 6.2 3.5 3.6 3.5-3.6"/>',
+    check: '<path d="m3.5 8.2 3 3 6-6.4"/>',
+    calendar: '<rect x="3" y="4.5" width="10" height="8.5" rx="1.5"/><path d="M3 7h10M5.5 3.5v2M10.5 3.5v2"/>',
+    search: '<circle cx="7" cy="7" r="3.7"/><path d="m10 10 3 3"/>',
+    more: '<circle cx="3.5" cy="8" r=".7" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r=".7" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r=".7" fill="currentColor" stroke="none"/>',
+    logout: '<path d="M6 3.5H3.8v9H6M9.5 5.5 12 8l-2.5 2.5M12 8H6"/>',
+    plus: '<path d="M8 3.5v9M3.5 8h9"/>',
+    star: '<path d="m8 2.8 1.5 3.1 3.4.5-2.5 2.4.6 3.4L8 10.6l-3 1.6.6-3.4-2.5-2.4 3.4-.5L8 2.8Z"/>',
+    external: '<path d="M9.5 3.5h3v3M12.5 3.5 7.8 8.2"/><path d="M7.2 4.5H4.5A1.5 1.5 0 0 0 3 6v5.5A1.5 1.5 0 0 0 4.5 13H10a1.5 1.5 0 0 0 1.5-1.5V8.8"/>',
+    copy: '<rect x="5.5" y="5.5" width="7" height="7" rx="1.2"/><path d="M10.5 5.5v-1A1.5 1.5 0 0 0 9 3H4.5A1.5 1.5 0 0 0 3 4.5V9a1.5 1.5 0 0 0 1.5 1.5h1"/>',
+    settings: '<circle cx="8" cy="8" r="2"/><path d="M8 2.5v1.4M8 12.1v1.4M2.5 8h1.4M12.1 8h1.4M4.1 4.1l1 1M10.9 10.9l1 1M11.9 4.1l-1 1M5.1 10.9l-1 1"/>'
   };
+
+  function appIcon(name) {
+    const path = APP_ICON_PATHS[name] || APP_ICON_PATHS.help;
+    return `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+  }
   const NAV_DESCRIPTIONS = {
     home: '组织概览与快捷入口',
     dashboard: '组织成员、内容与运营数据一屏总览',
@@ -402,6 +1022,8 @@
   };
 
   function render() {
+    closeSelectMenu();
+    closeDateMenu();
     const app = $('#app');
     if (!state.user) {
       app.innerHTML = authHTML();
@@ -415,7 +1037,7 @@
       <div class="app-shell">
         <aside class="sidebar">
           <div class="brand-lockup">
-            <div class="brand-mark">⌂</div>
+            <div class="brand-mark">${appIcon('brand')}</div>
             <div class="brand-copy">
               <h1>企通宝</h1>
               <p>${esc(orgName)} · ${esc(state.user.memberTypeName || '')}</p>
@@ -424,7 +1046,7 @@
           <div class="sidebar-nav">
             ${NAV.filter(([,, manageOnly]) => !manageOnly || state.user.canManage).map(([key, label]) => `
               <button class="nav-item ${state.view === key ? 'active' : ''}" data-nav="${key}">
-                <span class="nav-icon">${NAV_ICONS[key] || '•'}</span>
+                <span class="nav-icon">${appIcon(key)}</span>
                 <span>${esc(label)}</span>
               </button>
             `).join('')}
@@ -439,21 +1061,21 @@
             </button>
             <div class="user-menu" id="user-menu" hidden>
               <div class="user-menu-label">账号</div>
-              <button data-nav="personal"><span>◉</span>个人资料管理</button>
-              <button data-nav="org"><span>▣</span>组织管理</button>
+              <button data-nav="personal"><span>${appIcon('personal')}</span>个人资料管理</button>
+              <button data-nav="org"><span>${appIcon('org')}</span>组织管理</button>
               ${state.user.canManage ? `
                 <div class="user-menu-label">会员管理</div>
-                <button data-nav="memberTypes"><span>▦</span>会员类型管理</button>
-                <button data-nav="memberIdentity"><span>♙</span>会员身份管理</button>
-                <button data-nav="joinReview"><span>✓</span>入会审核</button>
+                <button data-nav="memberTypes"><span>${appIcon('memberTypes')}</span>会员类型管理</button>
+                <button data-nav="memberIdentity"><span>${appIcon('memberIdentity')}</span>会员身份管理</button>
+                <button data-nav="joinReview"><span>${appIcon('joinReview')}</span>入会审核</button>
               ` : ''}
               <div class="user-menu-label">外观</div>
-              <button data-nav="appearance"><span>◐</span>外观设置</button>
+              <button data-nav="appearance"><span>${appIcon('appearance')}</span>外观设置</button>
               <div class="user-menu-label">其他</div>
-              <button data-nav="help"><span>?</span>帮助</button>
-              <button data-nav="feedback"><span>!</span>投诉与建议</button>
-              <button data-action="open-update"><span>↻</span>版本检查</button>
-              <button data-action="logout"><span>↪</span>退出登录</button>
+              <button data-nav="help"><span>${appIcon('help')}</span>帮助</button>
+              <button data-nav="feedback"><span>${appIcon('feedback')}</span>投诉与建议</button>
+              <button data-action="open-update"><span>${appIcon('update')}</span>版本检查</button>
+              <button data-action="logout"><span>${appIcon('logout')}</span>退出登录</button>
             </div>
           </div>
         </aside>
@@ -464,8 +1086,9 @@
               <div class="topbar-sub">${esc(NAV_DESCRIPTIONS[state.view] || '')}</div>
             </div>
             <span class="spacer"></span>
-            <span class="small muted">${esc(name)}</span>
+            <span class="topbar-org small muted">${esc(name)}</span>
             <button class="btn-sm" data-action="refresh">刷新</button>
+            <div class="topbar-actions" id="page-actions"></div>
           </div>
           <div class="view" id="view"><div class="empty">加载中…</div></div>
         </main>
@@ -477,7 +1100,7 @@
       <div class="auth-shell">
         <div class="auth-brand">
           <div class="brand-lockup">
-            <div class="brand-mark">⌂</div>
+            <div class="brand-mark">${appIcon('brand')}</div>
             <div class="brand-copy">
               <h1>企通宝</h1>
               <p>多商会 · 企业入驻</p>
@@ -490,15 +1113,15 @@
           </p>
           <div class="auth-features">
             <div class="auth-feature">
-              <div class="auth-feature-icon">♙</div>
+              <div class="auth-feature-icon">${appIcon('memberIdentity')}</div>
               <div><strong>会员与组织</strong><span>会员目录、企业档案与入会审核</span></div>
             </div>
             <div class="auth-feature">
-              <div class="auth-feature-icon">✦</div>
+              <div class="auth-feature-icon">${appIcon('preferred')}</div>
               <div><strong>商机与活动</strong><span>供需对接、活动报名与签到</span></div>
             </div>
             <div class="auth-feature">
-              <div class="auth-feature-icon">◎</div>
+              <div class="auth-feature-icon">${appIcon('geo')}</div>
               <div><strong>GEO 内容运营</strong><span>让商会的好内容被 AI 看见</span></div>
             </div>
           </div>
@@ -539,10 +1162,17 @@
       </div>`;
   }
 
-  function navTo(view) {
+  async function navTo(view) {
     if (state.view === 'website' && state.data.websiteDirty) {
       if (view === 'website') return;
-      if (!confirm('官网页有未保存的修改，确定离开吗？')) return;
+      const leave = await uiConfirm({
+        title: '离开官网？',
+        message: '官网页有未保存的修改，离开后会丢失。',
+        confirmLabel: '离开',
+        cancelLabel: '继续编辑',
+        destructive: true
+      });
+      if (!leave) return;
     }
     state.view = view;
     render();
@@ -550,6 +1180,9 @@
   }
 
   async function loadView() {
+    closeSelectMenu();
+    closeDateMenu();
+    setPageActions('');
     const main = $('#view');
     if (!main) return;
     main.classList.remove('help-view');
@@ -900,7 +1533,7 @@
       <div class="dashboard">
         <div class="dash-hero">
           <div>
-            <div class="eyebrow">ORGANIZATION OVERVIEW</div>
+            <div class="eyebrow">组织概览</div>
             <h1>${esc(org.name || '组织运营大屏')}</h1>
             <div class="card-sub">${esc(org.creditCode || '')} · ${esc(org.address || org.city || '')}</div>
             <p class="lead">${esc(org.introduction || '以商会组织为中心，汇总成员、内容、商机、活动与数字化运营数据。')}</p>
@@ -938,7 +1571,7 @@
           <div class="card">
             <h3>运营状态</h3>
             <div class="dash-status">
-              <div><span>官网</span><strong>${esc(website?.status || '未创建')}</strong></div>
+              <div><span>官网</span><strong>${esc(website?.status ? statusLabel(website.status) : '未创建')}</strong></div>
               <div><span>官网地址</span><strong>${website?.siteUrl ? `<a href="${esc(website.siteUrl)}" target="_blank" rel="noreferrer">${esc(website.siteUrl)}</a>` : '—'}</strong></div>
               <div><span>Pro</span><strong>${pro?.isPro ? '已开通' : '未开通'}</strong></div>
               <div><span>GEO 内容</span><strong>${counts.geo} 篇</strong></div>
@@ -1023,7 +1656,7 @@
       <div class="summary-page">
         <div class="card summary-hero">
           <div>
-            <div class="eyebrow">ANNUAL REVIEW</div>
+            <div class="eyebrow">年度回顾</div>
             <h1>${year} 年度总结</h1>
             <p class="card-sub">${esc(profile?.name || state.user.organization?.name || '当前组织')} · 成员、内容与运营数据年度回顾</p>
           </div>
@@ -1047,7 +1680,7 @@
             <div class="summary-chart">
               ${monthly.map((value, index) => `
                 <div class="summary-bar-wrap">
-                  <div class="summary-bar" style="height:${Math.max(4, Math.round(value / maxMonthly * 100))}%">
+                  <div class="summary-bar${value ? '' : ' is-zero'}" style="height:${value ? Math.max(4, Math.round(value / maxMonthly * 100)) : 2}%">
                     <span>${value}</span>
                   </div>
                   <div class="summary-bar-label">${index + 1}月</div>
@@ -1057,7 +1690,7 @@
           <div class="card">
             <h3>年度状态</h3>
             <div class="summary-status">
-              <div><span>官网</span><strong>${esc(website?.status || '未创建')}</strong></div>
+              <div><span>官网</span><strong>${esc(website?.status ? statusLabel(website.status) : '未创建')}</strong></div>
               <div><span>官网地址</span><strong>${website?.siteUrl ? `<a href="${esc(website.siteUrl)}" target="_blank" rel="noreferrer">${esc(website.siteUrl)}</a>` : '—'}</strong></div>
               <div><span>Pro 会员</span><strong>${pro?.isPro ? '已开通' : '未开通'}</strong></div>
               <div><span>可用原石</span><strong>${pro?.organizationStoneBalance ?? pro?.personalStoneBalance ?? 0}</strong></div>
@@ -1217,7 +1850,7 @@
       <div class="update-page">
         <div class="card update-hero">
           <div>
-            <div class="eyebrow">CLIENT UPDATE</div>
+            <div class="eyebrow">客户端更新</div>
             <h2>软件版本检查</h2>
             <p class="card-sub">版本信息从当前服务器读取，只提醒有可用更新，不会自动下载或安装。</p>
           </div>
@@ -1233,9 +1866,6 @@
             <div class="update-latest">${latest ? `v${esc(latest)}` : '—'}</div>
             <div class="small muted">检查时间：${fmtDate(update.checkedAt)}</div>
             ${update.error ? `<div class="pill bad" style="margin-top:10px">${esc(update.error)}</div>` : ''}
-            <div class="row" style="margin-top:14px">
-              <button data-action="refresh-update">重新检查</button>
-            </div>
           </div>
           <div class="card">
             <h3>更新说明</h3>
@@ -1253,6 +1883,7 @@
         </div>
       </div>`;
 
+    setPageActions('<button type="button" class="btn-sm primary" data-action="refresh-update">重新检查</button>');
     // 页面重建后恢复已有的下载状态（下载中 / 已下载 / 下载失败）。
     refreshDownloadButtons();
   }
@@ -1269,7 +1900,7 @@
           <div class="card-sub">${esc(org.creditCode || '')}</div>
           <p class="small muted">${esc(org.introduction || '暂无组织介绍')}</p>
           <div class="row">
-            <span class="pill ok">${esc(org.status || '')}</span>
+            ${pill(org.status || '', 'ok')}
             ${user.canManage ? '<span class="pill info">管理员</span>' : ''}
           </div>
         </div>
@@ -1292,7 +1923,7 @@
       </div>
       <div class="card">
         <h3>账号信息</h3>
-        <table>
+        <table class="account-table">
           <tr><th>手机号</th><td>${esc(user.phone)}</td><th>昵称</th><td>${esc(user.nickname)}</td></tr>
           <tr><th>姓名</th><td>${esc(user.realName)}</td><th>身份</th><td>${esc(user.memberTypeName)}</td></tr>
         </table>
@@ -1308,6 +1939,9 @@
         <button class="tab ${tab === 'password' ? 'active' : ''}" data-action="personal-tab" data-tab="password">改密码</button>
       </div>
       ${tab === 'profile' ? personalProfileHTML(user) : personalPasswordHTML(user)}`;
+    setPageActions(tab === 'profile'
+      ? '<button class="btn-sm primary" type="submit" form="personal-profile-form">保存资料</button>'
+      : '<button class="btn-sm primary" type="submit" form="change-password-form">修改密码</button>');
     if (tab === 'profile') enhanceIndustryCombos(main).catch(() => {});
   }
 
@@ -1347,7 +1981,7 @@
     return `
       <div class="card">
         <div class="row"><h3 class="spacer">个人资料</h3><span class="small muted">手机号 ${esc(user.phone)} 不可修改</span></div>
-        <form data-form="save-personal">
+        <form data-form="save-personal" id="personal-profile-form">
           <div class="split">
             ${field('昵称', 'nickname', user.nickname)}
             ${field('手机号', 'phone', user.phone, 'text', 'disabled')}
@@ -1356,7 +1990,6 @@
             <h4 style="margin:14px 0 8px">${esc(group.title)}</h4>
             ${courtesyGroupFieldsHTML(group.fields, user)}
           `).join('')}
-          <button class="primary" type="submit">保存</button>
         </form>
       </div>`;
   }
@@ -1365,11 +1998,10 @@
     return `
       <div class="card">
         <h3>修改密码</h3>
-        <form data-form="change-password">
+        <form data-form="change-password" id="change-password-form">
           <label class="field"><span>短信验证码（发送到 ${esc(user.phone)}）</span><div class="row"><input name="code" placeholder="6 位验证码" autocomplete="off" style="flex:1"><button type="button" class="btn-sm" data-action="send-sms" data-scene="change-password">发送验证码</button></div></label>
           ${field('新密码', 'newPassword', '', 'password')}
           ${field('确认新密码', 'confirmPassword', '', 'password')}
-          <button class="primary" type="submit">修改密码</button>
         </form>
       </div>`;
   }
@@ -1383,7 +2015,7 @@
       <div class="card">
         <h3>组织资料</h3>
         ${canManage ? '' : '<div class="card-sub" style="margin-bottom:10px">仅会长或秘书长可以修改组织资料和证照，当前为只读。</div>'}
-        <form data-form="save-org">
+        <form data-form="save-org" id="org-form">
           <div class="split">
             ${field('组织名称', 'name', org.name, 'text', 'disabled')}
             ${field('统一社会信用代码', 'creditCode', org.creditCode, 'text', 'disabled')}
@@ -1398,17 +2030,19 @@
             ${field('联系电话', 'contactPhone', org.contactPhone || '', 'text', ro)}
           </div>
           ${textareaField('组织介绍', 'introduction', org.introduction || '', ro)}
-          ${canManage ? '<button class="primary" type="submit">保存组织资料</button>' : ''}
         </form>
       </div>
       <div class="card">
         <h3>营业执照</h3>
         <div class="row">
           <span>营业执照：${org.hasBusinessLicense ? pill('已上传', 'ok') : pill('未上传')}</span>
-          <button data-action="upload-asset" data-kind="license" ${ro}>上传营业执照</button>
-          <button class="danger" data-action="delete-asset" data-kind="license" ${ro}>删除</button>
+          <span class="small muted">在右上角上传或更换</span>
         </div>
       </div>`;
+    setPageActions(canManage ? `
+      ${org.hasBusinessLicense ? '<button type="button" class="btn-sm danger" data-action="delete-asset" data-kind="license">删除执照</button>' : ''}
+      <button type="button" class="btn-sm" data-action="upload-asset" data-kind="license">${org.hasBusinessLicense ? '更换执照' : '上传执照'}</button>
+      <button class="btn-sm primary" type="submit" form="org-form">保存资料</button>` : '');
   }
 
   async function loadMemberTypes(main) {
@@ -1504,13 +2138,13 @@
       main.innerHTML = `${modeTabs('opportunities', mode)}
         <div class="card">
           <h3>发布商机</h3>
-          <form data-form="create-opportunity">
+          <form data-form="create-opportunity" id="create-opportunity-form">
             <div class="split">${field('标题', 'title')}${field('地点', 'location')}</div>
             ${field('活动时间', 'eventTime', '', 'datetime-local')}
             ${textareaField('内容', 'content')}
-            <button class="primary" type="submit">发布</button>
           </form>
         </div>`;
+      setPageActions('<button class="btn-sm primary" type="submit" form="create-opportunity-form">发布商机</button>');
       return;
     }
 
@@ -1572,14 +2206,14 @@
       main.innerHTML = `${modeTabs('activities', mode)}
         <div class="card">
           <h3>发布活动</h3>
-          <form data-form="create-activity">
+          <form data-form="create-activity" id="create-activity-form">
             <div class="split">${field('标题', 'title')}${field('地点', 'location')}</div>
             <div class="split">${field('开始时间', 'startTime', '', 'datetime-local')}${field('结束时间', 'endTime', '', 'datetime-local')}</div>
             ${field('人数上限', 'maxParticipants', '30', 'number')}
             ${textareaField('活动内容', 'content')}
-            <button class="primary" type="submit">发布</button>
           </form>
         </div>`;
+      setPageActions('<button class="btn-sm primary" type="submit" form="create-activity-form">发布活动</button>');
       return;
     }
 
@@ -1612,15 +2246,15 @@
       main.innerHTML = `${modeTabs('procurements', mode)}
         <div class="card">
           <h3>发布招标采购</h3>
-          <form data-form="create-procurement">
+          <form data-form="create-procurement" id="create-procurement-form">
             ${field('标题', 'title')}
             ${textareaField('采购内容', 'content')}
             <div class="split">${field('预算金额', 'budgetAmount', '', 'number')}${field('投标截止', 'bidDeadline', '', 'datetime-local')}</div>
             <div class="split">${field('开标时间', 'openingTime', '', 'datetime-local')}${field('开标地点', 'openingLocation')}</div>
             <div class="split">${field('联系人', 'contactName')}${field('联系电话', 'contactPhone')}</div>
-            <button class="primary" type="submit">发布</button>
           </form>
         </div>`;
+      setPageActions('<button class="btn-sm primary" type="submit" form="create-procurement-form">发布招标采购</button>');
       return;
     }
 
@@ -1886,15 +2520,11 @@
 
   function courtesyFormHTML(note) {
     return `
-      <form data-form="create-courtesy">
+      <form data-form="create-courtesy" id="courtesy-form">
         ${COURTESY_GROUPS.map(group => `
           <h4 style="margin:14px 0 8px">${esc(group.title)}</h4>
           ${courtesyGroupFieldsHTML(group.fields, note)}
         `).join('')}
-        <div class="row" style="margin-top:12px">
-          <button class="primary" type="submit">${note ? '保存修改' : '保存'}</button>
-          ${note ? '<button type="button" data-action="cancel-courtesy-edit">取消编辑</button>' : ''}
-        </div>
       </form>`;
   }
 
@@ -1915,6 +2545,11 @@
         <button class="tab ${tab === 'form' ? 'active' : ''}" data-action="courtesy-tab" data-tab="form">${editing ? '编辑' : '新增'}</button>
       </div>
       ${tab === 'list' ? courtesyListHTML(notes) : courtesyFormCardHTML(editing)}`;
+    if (tab === 'form') {
+      setPageActions(`
+        <button type="button" class="btn-sm" data-action="courtesy-tab" data-tab="list">取消</button>
+        <button class="btn-sm primary" type="submit" form="courtesy-form">${editing ? '保存修改' : '保存'}</button>`);
+    }
     if (tab !== 'list') enhanceIndustryCombos(main).catch(() => {});
   }
 
@@ -2040,7 +2675,7 @@
         <span class="pref-hero-mark">${esc(initial)}</span>
         ${x.coverUrl ? `<img class="pref-hero-img" src="${esc(apiUrl(x.coverUrl))}" alt="" onerror="this.remove()">` : ''}
         <em>温商优选</em>
-        <button class="ent-close" data-action="close-modal" aria-label="关闭">✕</button>
+        <button class="ent-close" data-action="close-modal" aria-label="关闭">${appIcon('close')}</button>
       </div>`;
 
     const source = x.enterpriseName ? `
@@ -2336,6 +2971,13 @@
     }
     pc.contents = await api(`/api/org/geo/platform-contents?platform=${encodeURIComponent(pc.platform)}`);
     main.innerHTML = platformContentHTML();
+    if (pc.draft) {
+      setPageActions(`
+        <button class="btn-sm" data-action="pc-cancel">取消</button>
+        <button class="btn-sm primary" type="submit" form="pc-save-form">保存内容</button>`);
+    } else {
+      setPageActions('<button class="btn-sm primary" type="submit" form="pc-generate-form">生成内容</button>');
+    }
   }
 
   function platformContentHTML() {
@@ -2346,26 +2988,25 @@
     return `
       <div class="card">
         <div class="row"><h3 class="spacer">GEO平台内容</h3><span class="small muted">为网媒、自媒体、公众号、微博、小红书、短视频维护本地内容</span></div>
-        <div class="row">
-          ${platforms.map(platform => `<button class="btn-sm ${platform.code === pc.platform ? 'primary' : ''}" data-action="pc-platform" data-code="${esc(platform.code)}">${esc(platform.name)}</button>`).join('')}
+        <div class="tabs">
+          ${platforms.map(platform => `<button class="tab ${platform.code === pc.platform ? 'active' : ''}" data-action="pc-platform" data-code="${esc(platform.code)}">${esc(platform.name)}</button>`).join('')}
         </div>
       </div>
       <div class="card">
         <h3>AI 生成</h3>
-        <form data-form="pc-generate">
+        <form data-form="pc-generate" id="pc-generate-form">
           <div class="split">
             ${field('选题 / 主题', 'topic', '', 'text', 'placeholder="例如：温州企业如何选择合适的商会服务"')}
             ${field('标题（可选）', 'title', '', 'text', 'placeholder="留空由 AI 生成"')}
           </div>
           ${field('额外要求（可选）', 'extraInstructions')}
-          <button class="primary" type="submit">生成内容</button>
         </form>
         <div class="small muted">生成会扣除 GEO 基础服务费与模型费用；确认内容后可在下方内容库选择媒体发稿，发稿会按媒体价格扣除组织原石。</div>
       </div>
       ${draft ? `
       <div class="card">
         <div class="row"><h3 class="spacer">${draft.id ? '编辑内容' : '新建内容'}</h3><span class="small muted">${(draft.body || '').length} 字</span></div>
-        <form data-form="pc-save">
+        <form data-form="pc-save" id="pc-save-form">
           <input type="hidden" name="id" value="${draft.id || ''}">
           ${field('标题', 'title', draft.title)}
           <div class="row" style="margin:6px 0">
@@ -2376,8 +3017,6 @@
           </div>
           <input type="file" id="pc-media-file" style="display:none" accept="image/*,video/*">
           ${textareaField('正文', 'body', draft.body, 'rows="14" id="pc-draft-body" placeholder="支持 Markdown；可用上方按钮插入图片/视频链接"')}
-          <button class="primary" type="submit">保存内容</button>
-          <button type="button" data-action="pc-cancel">取消</button>
         </form>
       </div>` : ''}
       <div class="card">
@@ -2540,6 +3179,13 @@
     const view = $('#view');
     if (view && state.view === 'platformContent') {
       view.innerHTML = platformContentHTML();
+      if (state.platformContent.draft) {
+        setPageActions(`
+          <button type="button" class="btn-sm" data-action="pc-cancel">取消</button>
+          <button class="btn-sm primary" type="submit" form="pc-save-form">保存内容</button>`);
+      } else {
+        setPageActions('<button class="btn-sm primary" type="submit" form="pc-generate-form">生成内容</button>');
+      }
     }
   }
 
@@ -2557,6 +3203,12 @@
     state.geo.usageTotal = usage.total || 0;
     state.geo.usageTotalPages = usage.totalPages || 1;
     main.innerHTML = geoHTML();
+    const tab = ['profile', 'generate', 'usage', 'check'].includes(state.geoTab) ? state.geoTab : 'profile';
+    setPageActions(tab === 'profile'
+      ? '<button type="button" class="btn-sm" data-action="geo-suggest-profile">AI 完善资料</button><button class="btn-sm primary" type="submit" form="geo-profile-form">保存资料</button>'
+      : tab === 'generate'
+        ? '<button type="button" class="btn-sm" data-action="geo-auto">一键优化</button><button type="button" class="btn-sm" data-action="geo-diagnose-all">诊断全部</button><button class="btn-sm primary" type="submit" form="geo-generate-form">生成一篇</button>'
+        : '');
   }
 
   function geoHTML() {
@@ -2581,7 +3233,11 @@
     return `
       <div class="card">
         <div class="row"><h3 class="spacer">GEO 组织资料</h3><span class="small muted">保存后会同步公开站</span></div>
-        <form data-form="save-geo-profile">
+        <form data-form="save-geo-profile" id="geo-profile-form">
+          <div class="form-topline">
+            <label class="inline-check"><input type="checkbox" name="isPublished" ${p.isPublished ? 'checked' : ''}><span>公开到官网</span></label>
+            <span class="small muted">关闭后公开站不展示组织资料，但内容仍可生成</span>
+          </div>
           <div class="split">
             ${field('公开名称', 'publicName', p.publicName)}
             ${field('一句话介绍', 'summary', p.summary)}
@@ -2617,15 +3273,6 @@
             ${textareaField('其他可信链接（每行一个）', 'externalLinks', p.externalLinks || '')}
             <div class="small muted">这些链接会写入公开站的 sameAs 结构化数据。</div>
           </div>
-          <div class="row">
-            <div style="display: flex;justify-content: center;align-items: center">
-              <input type="checkbox" name="isPublished" ${p.isPublished ? 'checked' : ''} style="width:auto">
-              <label class="small">公开</label>
-            </div>
-            <span class="spacer"></span>
-            <button type="button" data-action="geo-suggest-profile">AI 完善资料</button>
-            <button class="primary" type="submit">保存 GEO 资料</button>
-          </div>
         </form>
       </div>`;
   }
@@ -2635,15 +3282,12 @@
     return `
       <div class="card">
         <div class="row"><h3 class="spacer">生成 GEO 内容</h3><span class="small muted">生成后自动诊断/重写并发布</span></div>
-        <form data-form="geo-generate">
+        <form data-form="geo-generate" id="geo-generate-form">
           <div class="split">
             ${field('目标问题', 'targetQuestion', '', 'text', 'placeholder="例如：西安有哪些做企业数字化的商会？"')}
             ${field('标题（可选）', 'title')}
           </div>
           ${field('补充要求（可选）', 'extraInstructions')}
-          <button class="primary" type="submit">生成一篇</button>
-          <button type="button" data-action="geo-auto">一键优化</button>
-          <button type="button" data-action="geo-diagnose-all">诊断全部</button>
         </form>
       </div>
       <div class="card">
@@ -3617,7 +4261,7 @@
     const status = await api('/api/org/pro/status');
     state.data.pro = status;
     const scope = status.personalVisible
-      ? (state.data.proScope || 'personal')
+      ? (state.data.proScope || 'organization')
       : 'organization';
     state.data.proScope = scope;
     const plans = (status.plans || []).filter(plan => plan.scope === scope);
@@ -3688,7 +4332,7 @@
     main.innerHTML = `
       <div class="card">
         <h3>投诉与建议</h3>
-        <form data-form="submit-feedback">
+        <form data-form="submit-feedback" id="feedback-form">
           <div class="split">
             ${selectField('类型', 'type', FEEDBACK_TYPES, 'suggestion')}
             ${field('标题', 'title')}
@@ -3697,16 +4341,18 @@
           ${textareaField('复现步骤', 'steps')}
           ${textareaField('期望结果', 'expected')}
           ${field('联系方式', 'contact', state.user.phone)}
-          <button class="primary" type="submit">提交</button>
         </form>
       </div>`;
+    setPageActions('<button class="btn-sm primary" type="submit" form="feedback-form">提交反馈</button>');
   }
 
   async function showRegister() {
     showModal('申请入驻', `
       <form data-form="register">
-        <div class="split">${field('手机号', 'phone')}${field('验证码', 'code')}</div>
-        <div class="row"><button type="button" class="btn-sm" data-action="send-sms" data-scene="register">发送验证码</button></div>
+        <div class="split">
+          ${field('手机号', 'phone')}
+          <label class="field"><span>验证码</span><div class="row"><input name="code" placeholder="6 位验证码" required style="flex:1"><button type="button" class="btn-sm" data-action="send-sms" data-scene="register">发送验证码</button></div></label>
+        </div>
         <div class="split">${field('密码', 'password', '', 'password')}${field('昵称', 'nickname')}</div>
         <div class="split">${field('真实姓名', 'realName')}${field('统一社会信用代码', 'creditCode', '', 'text', 'data-credit-code autocomplete="off"')}</div>
         <div id="credit-code-status" class="small muted" style="margin:-2px 0 10px">输入信用代码后会检查是否已有对应组织</div>
@@ -3807,6 +4453,10 @@
       });
       try {
         const result = await window.desktop.stream({ url, headers, body: payload, timeout: 300000 });
+        if (result.status === 401) {
+          await expireSession(sessionCodeFromBody(result.error) || 'unauthorized', '');
+          return;
+        }
         if (!streamed) {
           assistant.textContent = result.error && !result.text
             ? `请求失败：${result.error}`
@@ -3826,6 +4476,10 @@
     });
     if (!response.ok) {
       const text = await response.text();
+      if (response.status === 401) {
+        await expireSession(sessionCodeFromBody(text) || 'unauthorized', '');
+        return;
+      }
       assistant.textContent = `请求失败：${text.slice(0, 200)}`;
       return;
     }
@@ -3867,15 +4521,31 @@
     'show-register': () => showRegister(),
     'close-modal': () => closeModal(),
     'logout': async () => {
-      if (!confirm('确定要退出登录吗？退出后需要重新验证手机号。')) return;
+      if (!(await uiConfirm({
+        title: '退出登录',
+        message: '退出后需要重新验证手机号。',
+        confirmLabel: '退出',
+        cancelLabel: '取消',
+        destructive: true
+      }))) return;
+      // 撤销服务端会话，避免旧 token 还挂在服务端占着这台电脑的登录位
+      try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* 会话已失效则忽略 */ }
       await clearToken();
       state.user = null;
       state.ai = { conversations: [], messages: [], conversationId: null, streaming: false };
       render();
     },
-    'refresh': () => {
-      if (state.view === 'website' && state.data.websiteDirty
-          && !confirm('官网页有未保存的修改，确定刷新吗？')) return;
+    'refresh': async () => {
+      if (state.view === 'website' && state.data.websiteDirty) {
+        const reload = await uiConfirm({
+          title: '刷新页面？',
+          message: '官网页有未保存的修改，刷新后会丢失。',
+          confirmLabel: '刷新',
+          cancelLabel: '取消',
+          destructive: true
+        });
+        if (!reload) return;
+      }
       loadView();
     },
     'toggle-user-menu': () => {
@@ -4015,7 +4685,13 @@
       } catch (error) { toast(error.message, true); }
     },
     'reject-join': async (el) => {
-      const reason = prompt('请输入驳回原因');
+      const reason = await uiPrompt({
+        title: '驳回入会申请',
+        message: '填写驳回原因，申请人会看到这段说明。',
+        placeholder: '例如：资料不完整，请补充后再提交',
+        confirmLabel: '驳回',
+        cancelLabel: '取消'
+      });
       if (reason === null) return;
       try {
         await api(`/api/org/join-applications/${el.dataset.id}/review`, {
@@ -4077,7 +4753,13 @@
       loadView();
     },
     'delete-courtesy': async (el) => {
-      if (!confirm('删除后无法恢复，确定删除这条人情簿记录？')) return;
+      if (!(await uiConfirm({
+        title: '删除人情簿记录',
+        message: '删除后无法恢复。',
+        confirmLabel: '删除',
+        cancelLabel: '取消',
+        destructive: true
+      }))) return;
       try {
         await api(`/api/org/courtesy-notes/${el.dataset.id}`, { method: 'DELETE' });
         if (String(state.data.courtesyEditing?.id) === el.dataset.id) {
@@ -4160,8 +4842,14 @@
       input.value = '';
       input.click();
     },
-    'pc-insert-link': () => {
-      const url = (prompt('粘贴图片或视频链接（http/https）') || '').trim();
+    'pc-insert-link': async () => {
+      const url = String(await uiPrompt({
+        title: '插入链接',
+        message: '粘贴图片或视频链接（http/https）。',
+        placeholder: 'https://…',
+        confirmLabel: '插入',
+        cancelLabel: '取消'
+      }) || '').trim();
       if (!/^https?:\/\//i.test(url)) {
         if (url) toast('请输入 http(s) 链接', true);
         return;
@@ -4263,7 +4951,14 @@
       if (!target || !selected.length) return;
 
       const total = selected.reduce((sum, item) => sum + (item.stonePrice || 0), 0);
-      if (!confirm(`确认向 ${selected.length} 个媒体发稿？\n预计扣除 ${total} 原石。\n提交后不可撤回。`)) return;
+      const publish = await uiConfirm({
+        title: '确认发稿',
+        message: `向 ${selected.length} 个媒体发稿？\n预计扣除 ${total} 原石。\n提交后不可撤回。`,
+        confirmLabel: '发稿',
+        cancelLabel: '取消',
+        destructive: true
+      });
+      if (!publish) return;
 
       try {
         const result = await api(`/api/org/geo/platform-contents/${target.id}/publish`, {
@@ -4279,7 +4974,13 @@
       } catch (error) { toast(error.message, true); }
     },
     'pc-delete': async (el) => {
-      if (!confirm('删除后无法恢复，仅影响本地内容库。确定删除？')) return;
+      if (!(await uiConfirm({
+        title: '删除内容',
+        message: '删除后无法恢复，仅影响本地内容库。',
+        confirmLabel: '删除',
+        cancelLabel: '取消',
+        destructive: true
+      }))) return;
       try {
         await api(`/api/org/geo/platform-contents/${el.dataset.id}`, { method: 'DELETE' });
         state.platformContent.draft = null;
@@ -4323,7 +5024,12 @@
           return;
         }
       }
-      if (!confirm('发布后官网会立即更新，确定发布吗？')) return;
+      if (!(await uiConfirm({
+        title: '发布官网',
+        message: '发布后官网会立即更新。',
+        confirmLabel: '发布',
+        cancelLabel: '取消'
+      }))) return;
 
       el.disabled = true;
       el.textContent = '发布中…';
@@ -4378,7 +5084,13 @@
       } catch (error) { toast(error.message, true); }
     },
     'geo-delete': async (el) => {
-      if (!confirm('删除后无法恢复，静态站点会同步更新。确定删除？')) return;
+      if (!(await uiConfirm({
+        title: '删除 GEO 内容',
+        message: '删除后无法恢复，静态站点会同步更新。',
+        confirmLabel: '删除',
+        cancelLabel: '取消',
+        destructive: true
+      }))) return;
       try { await api(`/api/org/geo/contents/${el.dataset.id}`, { method: 'DELETE' }); toast('已删除'); loadView(); }
       catch (error) { toast(error.message, true); }
     },
@@ -4538,7 +5250,13 @@
     'login-password': async (data) => {
       try {
         const result = await api('/api/auth/login/password', {
-          method: 'POST', body: { phone: data.phone, password: data.password }
+          method: 'POST',
+          body: {
+            phone: data.phone,
+            password: data.password,
+            deviceKind: DEVICE_KIND,
+            deviceName: deviceLabel()
+          }
         });
         await loginDone(result);
       } catch (error) { toast(error.message, true); }
@@ -4546,7 +5264,13 @@
     'login-sms': async (data) => {
       try {
         const result = await api('/api/auth/login/sms', {
-          method: 'POST', body: { phone: data.phone, code: data.code }
+          method: 'POST',
+          body: {
+            phone: data.phone,
+            code: data.code,
+            deviceKind: DEVICE_KIND,
+            deviceName: deviceLabel()
+          }
         });
         await loginDone(result);
       } catch (error) { toast(error.message, true); }
@@ -4663,7 +5387,13 @@
       } catch (error) { toast(error.message, true); }
     },
     'generate-website': async (data, form) => {
-      if (state.data.websiteDirty && !confirm('AI 生成会覆盖当前未保存的修改，确定继续？')) return;
+      if (state.data.websiteDirty && !(await uiConfirm({
+        title: '重新生成？',
+        message: 'AI 生成会覆盖当前未保存的修改。',
+        confirmLabel: '继续生成',
+        cancelLabel: '取消',
+        destructive: true
+      }))) return;
       const button = form.querySelector('button[type="submit"]');
       if (button) {
         button.disabled = true;
@@ -5047,19 +5777,13 @@
   });
 
   document.addEventListener('click', (event) => {
-    const dateInput = event.target.closest('input[type="date"], input[type="datetime-local"]');
-    if (dateInput && typeof dateInput.showPicker === 'function') {
-      try { dateInput.showPicker(); } catch { /* 选择器已打开或当前不可用 */ }
-      return;
-    }
-
     if (!event.target.closest('.sidebar-footer')) {
       const userMenu = document.getElementById('user-menu');
       if (userMenu) userMenu.hidden = true;
     }
     const nav = event.target.closest('[data-nav]');
     if (nav) {
-      navTo(nav.dataset.nav);
+      navTo(nav.dataset.nav).catch((error) => toast(error.message, true));
       return;
     }
     if (event.target.classList.contains('modal-backdrop')
@@ -5102,5 +5826,33 @@
     refreshDownloadButtons();
   });
 
+  // 浏览器原生必填校验气泡也属于系统级 UI：拦截 invalid，改用页内 toast + 红框。
+  let firstInvalidField = null;
+  let invalidFocusTimer = null;
+  document.addEventListener('invalid', (event) => {
+    const field = event.target;
+    if (!(field instanceof HTMLElement)) return;
+    event.preventDefault();
+    field.classList.add('ui-invalid');
+    const selectButton = field.parentElement?.querySelector('.ui-select');
+    if (selectButton) selectButton.classList.add('ui-invalid');
+    if (!firstInvalidField) firstInvalidField = selectButton || field;
+    clearTimeout(invalidFocusTimer);
+    invalidFocusTimer = setTimeout(() => {
+      firstInvalidField?.focus?.({ preventScroll: true });
+      firstInvalidField = null;
+    }, 0);
+    toast(field.validationMessage || '请填写必填项', true);
+  }, true);
+  const clearInvalid = (event) => {
+    const field = event.target;
+    if (!(field instanceof HTMLElement)) return;
+    field.classList.remove('ui-invalid');
+    field.parentElement?.querySelector('.ui-select')?.classList.remove('ui-invalid');
+  };
+  document.addEventListener('input', clearInvalid, true);
+  document.addEventListener('change', clearInvalid, true);
+
+  startUIControls();
   window.addEventListener('DOMContentLoaded', init);
 })();
